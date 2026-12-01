@@ -9,10 +9,24 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-const REGULAR: [&str; 2] =
-    ["/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"];
-const MEDIUM: [&str; 2] =
-    ["/usr/share/fonts/opentype/noto/NotoSansCJK-Medium.ttc", "/usr/share/fonts/noto-cjk/NotoSansCJK-Medium.ttc"];
+// Debian's fonts-noto-cjk ships only Regular and Bold (no Medium); Arch's noto-fonts-cjk ships all three. Each list is
+// tried in order, so the app starts with whatever the system has (a missing Medium used to stop it at launch).
+const REGULAR: [&str; 6] = [
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Medium.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Medium.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc",
+];
+const MEDIUM: [&str; 6] = [
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Medium.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Medium.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+];
 
 /// The font files are mapped once and never unmapped (they live as long as the process). Only the pages that are
 /// touched become resident: a Noto CJK collection is ~19 MB and the device has 352 MB of RAM, so reading the whole
@@ -33,7 +47,7 @@ fn map_font(paths: &[&str]) -> Result<&'static [u8], String> {
             }
         }
     }
-    Err(format!("Noto Sans CJK not found (looked in {})", paths.join(", ")))
+    Err(format!("Noto Sans CJK not found (install fonts-noto-cjk; looked in {})", paths.join(", ")))
 }
 
 /// A rasterised glyph: offset of its bitmap from the pen position on the baseline, size, coverage.
@@ -210,6 +224,28 @@ impl Fonts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_lists_cover_the_same_files() {
+        let mut a = REGULAR.to_vec();
+        let mut b = MEDIUM.to_vec();
+        a.sort();
+        b.sort();
+        assert_eq!(a, b);
+    }
+
+    /// Any Noto Sans CJK file (even only Regular or Bold, as on Debian) must be enough to start: the other tests skip
+    /// when the fonts do not load, so this is the one that fails if the fallback breaks.
+    #[test]
+    fn loads_with_whatever_noto_file_exists() {
+        if REGULAR.iter().any(|p| std::path::Path::new(p).exists()) {
+            for lang in [Lang::Fr, Lang::Ja, Lang::Zh] {
+                if let Err(e) = Fonts::load(lang) {
+                    panic!("a Noto Sans CJK file exists but the fonts do not load: {e}");
+                }
+            }
+        }
+    }
 
     fn fonts() -> Option<Fonts> {
         Fonts::load(Lang::Ja).ok() // skipped on a machine without Noto CJK

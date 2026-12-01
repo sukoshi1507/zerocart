@@ -186,15 +186,25 @@ fn demo_png(args: &[String], out: &str, lang: Lang, fonts: &Fonts) -> Result<(),
         .map_err(|e| e.to_string())
 }
 
+/// A startup failure: printed, and also written to `~/.config/zerocart/error.log` because APPLaunch shows nobody the
+/// standard error of an app that quits at once. The file holds the last failure only (it is rewritten each time).
+fn fatal(msg: &str) -> ! {
+    eprintln!("zerocart: {msg}");
+    if let Some(home) = std::env::var_os("HOME") {
+        let dir = PathBuf::from(home).join(".config/zerocart");
+        let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let _ = std::fs::create_dir_all(&dir)
+            .and_then(|_| std::fs::write(dir.join("error.log"), format!("{when} (unix time) zerocart {}: {msg}\n", env!("CARGO_PKG_VERSION"))));
+    }
+    std::process::exit(1);
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let lang = settings::initial_lang(arg(&args, "--lang").as_deref());
     let mut fonts = match Fonts::load(lang) {
         Ok(f) => f,
-        Err(e) => {
-            eprintln!("zerocart: {e}");
-            std::process::exit(1);
-        }
+        Err(e) => fatal(&e),
     };
     if let Some(out) = arg(&args, "--png") {
         if let Err(e) = demo_png(&args, &out, lang, &fonts) {
@@ -205,10 +215,7 @@ fn main() {
     }
     let framebuffer = match fb::Framebuffer::open(SCREEN_W as usize, SCREEN_H as usize) {
         Ok(f) => f,
-        Err(e) => {
-            eprintln!("zerocart: {e}");
-            std::process::exit(1);
-        }
+        Err(e) => fatal(&e.to_string()),
     };
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| "/tmp".into()));
     let out_dir = arg(&args, "--out").map(PathBuf::from).unwrap_or_else(|| home.join("zerocart"));
