@@ -1,6 +1,7 @@
 //! The thread that talks to the reader. LVGL-style rule: the UI thread never blocks on USB; it sends commands
 //! and receives events over channels.
 use zerocart_core::db::{agb_save_name, Crc32, Database, Entry};
+use zerocart_core::savetype::{resolve_agb, SaveSource, UserSave};
 use zerocart_core::header::{parse_agb, parse_dmg};
 use zerocart_core::mapper::DmgMapper;
 use zerocart_core::chis::{self, Chis};
@@ -33,6 +34,9 @@ pub enum Cmd {
     FlashRom(PathBuf, bool),
     /// Game Boy: write the save file to the cartridge RAM (the current save is backed up first, if it is stable).
     WriteSave(PathBuf),
+    /// GBA, game absent from the database: the save type the user chose for the next save read or write
+    /// (forgotten when the cartridge is looked at again).
+    SetSaveType(Option<zerocart_core::savetype::UserSave>),
     /// Serial flash mode: erase, write and verify the ROM on the cartridge, without a backup (the cartridges are
     /// blank), then power it down so that it can be taken out. Answered by `Event::BatchResult`.
     BatchFlash { path: PathBuf, dmg: bool },
@@ -176,6 +180,7 @@ impl Worker {
         let mut dmg_mode = true;
         // The Krikzz Mega Drive programmer is not a CartReader: it has its own state and commands.
         let mut md: Option<MdState> = None;
+        let mut user_save: Option<zerocart_core::savetype::UserSave> = None;
         while let Ok(cmd) = rx.recv() {
             self.cancel.store(false, Ordering::SeqCst);
             if let Some(state) = md.as_mut() {
@@ -254,7 +259,7 @@ impl Worker {
                 }
                 Cmd::WriteSave(path) => {
                     let r = match (dev.as_mut(), cart.as_ref()) {
-                        (Some(d), Some(c)) => self.write_save(d, c, &path, &tx),
+                        (Some(d), Some(c)) => self.write_save(d, c, &path, user_save, &tx),
                         _ => Err(msg::no_cartridge(self.lang())),
                     };
                     self.after_write(&mut dev, kind, &mut cart, dmg_mode, r, &tx);
@@ -269,8 +274,10 @@ impl Worker {
                     }
                     return;
                 }
+                Cmd::SetSaveType(u) => user_save = u,
                 Cmd::Detect { dmg } => {
                     dmg_mode = dmg;
+                    user_save = None;
                     let r = self.detect(&mut dev, kind, dmg);
                     let _ = tx.send(Event::Detected(r.map(|(rv, c)| {
                         let view = c.as_ref().map(|(v, _)| v.clone());
@@ -287,7 +294,7 @@ impl Worker {
                 }
                 Cmd::ReadSave => {
                     let r = match (dev.as_mut(), cart.as_ref()) {
-                        (Some(d), Some(c)) => self.read_save(d, c, &tx),
+                        (Some(d), Some(c)) => self.read_save(d, c, user_save, &tx),
                         _ => Err(msg::no_cartridge(self.lang())),
                     };
                     let _ = tx.send(Event::Finished(r));
@@ -930,21 +937,16 @@ impl Worker {
         Err(msg::written_mismatch(l, name.as_deref()))
     }
 
-    fn write_save(&self, d: &mut Dev, c: &Cart, path: &Path, tx: &Sender<Event>) -> Result<String, String> {
+    fn write_save(&self, d: &mut Dev, c: &Cart, path: &Path, user: Option<UserSave>, tx: &Sender<Event>) -> Result<String, String> {
         let l = self.lang();
         // Game Boy: the RAM size comes from the header and the mapper; GBA: the database gives the SRAM size.
         let (size, mapper) = match c.dmg {
             Some((Some(_), _)) if c.ram_size == 0 => return Err(msg::no_save_on_cart(l)),
             Some((Some(m), _)) => (c.ram_size, Some(m)),
             Some(_) => return Err(msg::mapper_unsupported(l)),
-            None => {
-                let e = c.entry.as_ref().ok_or_else(|| msg::game_not_in_database(l))?;
-                if !matches!(e.st, 3 | 7 | 8) {
-                    return Err(msg::save_type_unsupported(l, agb_save_name(e.st)));
-                }
-                (e.ss as usize, None)
-            }
+            None => (gba_save_size(c, user, l)?.0, None),
         };
+        let by_user = if c.dmg.is_none() && c.entry.is_none() { user } else { None };
         let data = std::fs::read(path).map_err(|e| e.to_string())?;
         if data.len() != size {
             return Err(msg::save_size_mismatch(l, data.len(), size));
@@ -977,6 +979,10 @@ impl Worker {
             msg::note_old_save(l, &file.file_name().unwrap_or_default().to_string_lossy())
         } else {
             msg::note_old_save_unstable(l)
+        };
+        let note = match by_user {
+            Some(u) => note + &msg::save_type_by_user(l, u),
+            None => note,
         };
         // 2. Write, read back in the same power session.
         let p_ = progress(msg::writing_save(l), 2 * size, total);
@@ -1204,20 +1210,15 @@ impl Worker {
         Ok((crc, good(&data), note))
     }
 
-    fn read_save(&self, d: &mut Dev, c: &Cart, tx: &Sender<Event>) -> Result<String, String> {
+    fn read_save(&self, d: &mut Dev, c: &Cart, user: Option<UserSave>, tx: &Sender<Event>) -> Result<String, String> {
         let l = self.lang();
         let size = match c.dmg {
             Some((Some(_), _)) if c.ram_size == 0 => return Err(msg::no_save_on_cart(l)),
             Some((None, _)) => return Err(msg::mapper_unsupported(l)),
             Some(_) => c.ram_size,
-            None => {
-                let e = c.entry.as_ref().ok_or_else(|| msg::game_not_in_database(l))?;
-                if !matches!(e.st, 3 | 7 | 8) {
-                    return Err(msg::save_type_unsupported(l, agb_save_name(e.st)));
-                }
-                e.ss as usize
-            }
+            None => gba_save_size(c, user, l)?.0,
         };
+        let by_user = if c.dmg.is_none() && c.entry.is_none() { user } else { None };
         let mut reads: Vec<Vec<u8>> = Vec::new();
         let started = Instant::now();
         let mut cycled = false;
@@ -1268,11 +1269,12 @@ impl Worker {
         let path = unique_path(&self.out_dir, &stem, "sav");
         std::fs::write(&path, &reads[0]).map_err(|e| e.to_string())?;
         let file = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let by_user = by_user.map(|u| msg::save_type_by_user(l, u)).unwrap_or_default();
         Ok(if cycled {
-            msg::save_read_ok(l, &file)
+            msg::save_read_ok(l, &file) + &by_user
         } else {
             // A leading '!' makes the application show it as a warning, not as a success.
-            msg::unverified_save(l, &file)
+            msg::unverified_save(l, &file) + &by_user
         })
     }
 }
@@ -1281,6 +1283,14 @@ impl Worker {
 /// read this way gives junk, which almost never passes both checks.
 pub fn gba_cart_inside(header: &[u8]) -> bool {
     parse_agb(header).is_some_and(|h| h.logo_ok && h.header_checksum_ok)
+}
+
+/// The size of a GBA save: from the database entry, else from the type the user chose.
+fn gba_save_size(c: &Cart, user: Option<UserSave>, l: Lang) -> Result<(usize, SaveSource), String> {
+    resolve_agb(c.entry.as_ref().map(|e| (e.st, e.ss)), user).map_err(|e| match e {
+        Some(st) => msg::save_type_unsupported(l, agb_save_name(st)),
+        None => msg::game_not_in_database(l),
+    })
 }
 
 /// Reads the whole save (Game Boy RAM through the mapper, or GBA SRAM). `progress(done)` returns false to cancel.

@@ -1,6 +1,7 @@
 //! Application state: tabs, selection, running transfer. Keys in, commands out (to the worker), events in.
 use crate::readers::{self, Detected};
 use crate::worker::{Cmd, Event};
+use zerocart_core::savetype::UserSave;
 use zerocart_core::ReaderKind;
 use zerocart_ui::screens::ReaderRow;
 use zerocart_ui::{Action, CartView, Overlay, ProgressView, ReaderView, System, Tab, View};
@@ -19,6 +20,8 @@ use zerocart_ui::{loc, Lang};
 enum Flow {
     None,
     Picking { action: Action, files: Vec<PathBuf>, selected: usize },
+    /// GBA cartridge absent from the database: the user chooses the save type before a save is read or written.
+    SaveType { action: Action, selected: usize },
     /// `no_backup`: the user chose to write without backing up what is overwritten (B on the confirmation).
     Confirming { action: Action, file: PathBuf, no_backup: bool },
 }
@@ -82,6 +85,8 @@ pub struct App {
     flow_gba: bool,
     /// The ROM being written is for a Mega Drive cartridge (changes the confirmation text).
     flow_md: bool,
+    /// The save type the user chose for a GBA cartridge that is not in the database.
+    user_save: Option<UserSave>,
     analysis: Option<Vec<String>>,
     analysis_scroll: usize,
     analysing: bool,
@@ -100,7 +105,7 @@ impl App {
             splash_since: None, last_scan: None, scanner: Box::new(readers::scan),
             lang, lang_cell: None, tab: Tab::Info, action_sel: 0, reader: None, cart: None, scanning: false, progress: None,
             banner: None, want_quit: false, dirty: true, tx, cancel, out_dir: out_dir.clone(), flow: Flow::None,
-            picker_items: Vec::new(), confirm_lines: Vec::new(), raster_since: None, raster_frame: 0, flow_gba: false, flow_md: false,
+            picker_items: Vec::new(), confirm_lines: Vec::new(), raster_since: None, raster_frame: 0, flow_gba: false, flow_md: false, user_save: None,
             analysis: None, analysis_scroll: 0, analysing: false,
             share: None, share_starter: crate::share::default_starter(out_dir.clone()),
             batch: None, batch_next: false, sound: Box::new(crate::jingle::play), anim_since: None, anim_ms: 0,
@@ -417,6 +422,7 @@ impl App {
     fn detect(&mut self, dmg: bool) {
         self.scanning = true;
         self.cart = None;
+        self.user_save = None;
         self.banner = None;
         let _ = self.tx.send(Cmd::Detect { dmg });
         self.dirty = true;
@@ -488,6 +494,17 @@ impl App {
             return;
         }
         self.banner = None;
+        // A GBA cartridge that is not in the database has no known save type: the user chooses it (nothing is
+        // sent to the cartridge until then, and Esc cancels).
+        if matches!(action, Action::ReadSave | Action::WriteSave)
+            && !md
+            && self.user_save.is_none()
+            && self.cart.as_ref().is_some_and(|c| c.system == "GBA" && c.database.is_none())
+        {
+            self.picker_items = UserSave::ALL.iter().map(|u| crate::msg::save_type_choice(lang, *u)).collect();
+            self.flow = Flow::SaveType { action, selected: 0 };
+            return;
+        }
         if action.writes() {
             let gba = self.cart.as_ref().map_or(self.system == System::Gba, |c| c.system == "GBA");
             let exts: &[&str] = match action {
@@ -529,11 +546,33 @@ impl App {
         if self.flow_md {
             confirm_text_md(file, backup, self.lang)
         } else {
-            confirm_text(action, file, self.flow_gba, backup, self.lang)
+            let mut v = confirm_text(action, file, self.flow_gba, backup, self.lang);
+            // a save type the user chose may be wrong: say it in the confirmation
+            if let (Action::WriteSave, true, Some(u)) = (action, self.flow_gba, self.user_save) {
+                v.push(crate::msg::write_save_user_type_warning(self.lang, u));
+            }
+            v
         }
     }
 
     fn flow_key(&mut self, key: Key) {
+        if let Flow::SaveType { selected, .. } = self.flow {
+            let n = UserSave::ALL.len();
+            match key {
+                Key::Esc => self.flow = Flow::None,
+                Key::Up => self.flow = Flow::SaveType { action: self.save_type_action(), selected: (selected + n - 1) % n },
+                Key::Down => self.flow = Flow::SaveType { action: self.save_type_action(), selected: (selected + 1) % n },
+                Key::Enter => {
+                    let u = UserSave::ALL[selected];
+                    self.user_save = Some(u);
+                    self.flow = Flow::None;
+                    let _ = self.tx.send(Cmd::SetSaveType(Some(u)));
+                    self.run_action(); // the same action, now that the type is known
+                }
+                _ => {}
+            }
+            return;
+        }
         let flow = std::mem::replace(&mut self.flow, Flow::None);
         self.flow = match (flow, key) {
             (Flow::Picking { .. }, Key::Esc) => Flow::None,
@@ -566,8 +605,15 @@ impl App {
                 Flow::None
             }
             (f @ Flow::Confirming { .. }, _) => f,
-            (Flow::None, _) => Flow::None,
+            (Flow::None | Flow::SaveType { .. }, _) => Flow::None,
         };
+    }
+
+    fn save_type_action(&self) -> Action {
+        match self.flow {
+            Flow::SaveType { action, .. } => action,
+            _ => Action::ReadSave,
+        }
     }
 
     pub fn on_event(&mut self, e: Event) {
@@ -694,6 +740,11 @@ impl App {
                 } else {
                     loc!(self.lang, fr: "Sauvegarde à écrire :", en: "Save to write:", ja: "書き込むセーブ：", zh: "要写入的存档：")
                 },
+                items: &self.picker_items,
+                selected: *selected,
+            }),
+            Flow::SaveType { selected, .. } => Some(Overlay::Picker {
+                title: crate::msg::pick_save_type_title(self.lang),
                 items: &self.picker_items,
                 selected: *selected,
             }),
@@ -1364,6 +1415,53 @@ mod tests {
         assert!(matches!(rx.try_recv().unwrap(), Cmd::FlashRom(..)));
     }
 
+    #[test]
+    fn unknown_gba_save_type_is_chosen_by_the_user_and_esc_cancels() {
+        let (mut a, rx) = app();
+        rx.try_recv().unwrap();
+        a.on_event(Event::Detected(Ok((reader(), Some(cart())))));
+        a.tab = Tab::Actions;
+        a.action_sel = Action::ALL.iter().position(|x| *x == Action::ReadSave).unwrap();
+        down(&mut a, Key::Enter);
+        assert!(matches!(a.flow, Flow::SaveType { .. }), "the save type list opens");
+        assert!(a.picker_items[0].contains("SRAM") && a.progress.is_none());
+        assert!(matches!(a.view().overlay, Some(Overlay::Picker { .. })));
+        down(&mut a, Key::Esc);
+        assert!(matches!(a.flow, Flow::None) && a.user_save.is_none());
+        assert!(rx.try_recv().is_err(), "Esc has no side effect");
+        down(&mut a, Key::Enter);
+        down(&mut a, Key::Enter);
+        assert!(matches!(rx.try_recv().unwrap(), Cmd::SetSaveType(Some(UserSave::Sram32))));
+        assert!(matches!(rx.try_recv().unwrap(), Cmd::ReadSave));
+        // a cartridge found in the database is not asked
+        a.on_event(Event::Finished(Ok("ok".into())));
+        a.on_event(Event::Detected(Ok((reader(), Some(CartView { database: Some("X".into()), ..cart() })))));
+        down(&mut a, Key::Enter);
+        assert!(matches!(rx.try_recv().unwrap(), Cmd::ReadSave));
+    }
+
+    #[test]
+    fn writing_a_save_of_a_user_chosen_type_still_asks_for_a_file_and_a_confirmation_that_warns() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("g.sav"), vec![0u8; 0x8000]).unwrap();
+        let (mut a, rx) = app();
+        rx.try_recv().unwrap();
+        a.on_event(Event::Detected(Ok((reader(), Some(cart())))));
+        a.out_dir = d.path().to_path_buf();
+        a.tab = Tab::Actions;
+        a.action_sel = Action::ALL.iter().position(|x| *x == Action::WriteSave).unwrap();
+        down(&mut a, Key::Enter);
+        assert!(matches!(a.flow, Flow::SaveType { .. }));
+        down(&mut a, Key::Enter);
+        assert!(matches!(rx.try_recv().unwrap(), Cmd::SetSaveType(Some(_))));
+        assert!(matches!(a.flow, Flow::Picking { .. }));
+        down(&mut a, Key::Enter);
+        assert!(a.confirm_lines.last().unwrap().contains("choisi par vous"), "{:?}", a.confirm_lines);
+        assert!(rx.try_recv().is_err(), "nothing is written before Y");
+        down(&mut a, Key::Char('y'));
+        assert!(matches!(rx.try_recv().unwrap(), Cmd::WriteSave(_)));
+    }
+
     /// A GBA application on the confirmation of a ROM flash.
     fn confirming_gba_flash() -> (App, Receiver<Cmd>) {
         let d = tempfile::tempdir().unwrap();
@@ -1425,7 +1523,7 @@ mod tests {
         std::fs::write(d.path().join("g.sav"), vec![0u8; 16]).unwrap();
         let (mut a, rx) = app();
         rx.try_recv().unwrap();
-        a.on_event(Event::Detected(Ok((reader(), Some(cart())))));
+        a.on_event(Event::Detected(Ok((reader(), Some(CartView { database: Some("X".into()), ..cart() })))));
         a.out_dir = d.path().to_path_buf();
         a.tab = Tab::Actions;
         a.action_sel = 2;

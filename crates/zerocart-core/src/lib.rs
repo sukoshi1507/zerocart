@@ -9,6 +9,7 @@ pub mod krikzz;
 pub mod mapper;
 pub mod megadrive;
 pub mod reader;
+pub mod savetype;
 pub mod transport;
 
 pub use configs::configs_dir;

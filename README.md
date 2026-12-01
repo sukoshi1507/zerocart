@@ -94,6 +94,7 @@ saves (`.sav`) you want to write in `~/zerocart`; dumps are written there too.
 The tools that use the game database or the flash profiles (`--db` / `--configs` DIR) look for the `configs` directory in this order: `$ZEROCART_CONFIGS`, `/usr/share/zerocart/configs`, then `./configs`. An explicit `--db` / `--configs` always wins.
 
 - `zerocart --info | --dump-rom FILE | --dump-save FILE | --write-save FILE [--agb]` (GBFlash).
+  For a GBA cartridge absent from the database (homebrew), `--dump-save FILE --agb --save-type sram32` reads a 32 KiB SRAM/FRAM save; Flash and EEPROM saves are not supported. In the app, the same choice is offered in a list when a GBA save is read or written for such a cartridge.
 - `zerocart-flash --probe [--agb]`, `--rewrite-sector N --rom FILE`, `--flash-rom FILE --backup BACKUP [--yes]`
   (GBFlash; a dry run unless `--yes`).
 - `zerocart-chis --info | --gba-header | --gba-dump FILE | --gb-header | --gb-dump FILE` (Chisflash, read only).

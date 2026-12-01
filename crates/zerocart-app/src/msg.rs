@@ -171,6 +171,42 @@ pub fn unverified_save(l: Lang, file: &str) -> String {
         zh: format!("!注意：存档未验证，此读卡器无法断电（无法发现电池耗尽）：{file}"))
 }
 
+// ---- GBA save type chosen by the user (game not in the database) ----
+pub fn pick_save_type_title(l: Lang) -> &'static str {
+    loc!(l,
+        fr: "Jeu hors base : type de sauvegarde ?",
+        en: "Game not in database: save type?",
+        ja: "DB未登録：セーブの種類は？",
+        zh: "不在数据库：存档类型？")
+}
+pub fn save_type_choice(l: Lang, u: zerocart_core::savetype::UserSave) -> String {
+    match u {
+        zerocart_core::savetype::UserSave::Sram32 => loc!(l,
+            fr: "SRAM / FRAM 32 Ko (courant en homebrew)",
+            en: "SRAM / FRAM 32 KiB (usual for homebrew)",
+            ja: "SRAM / FRAM 32KiB（自作ゲームで一般的）",
+            zh: "SRAM / FRAM 32 KiB（自制游戏常见）")
+        .into(),
+    }
+}
+/// Added to the result of a save operation whose type came from the user, not from the database.
+pub fn save_type_by_user(l: Lang, u: zerocart_core::savetype::UserSave) -> String {
+    let name = save_type_choice(l, u);
+    loc!(l,
+        fr: format!(" [type choisi par l'utilisateur, pas la base : {name}]"),
+        en: format!(" [type chosen by the user, not the database: {name}]"),
+        ja: format!(" [種類はDBではなくユーザーが選択：{name}]"),
+        zh: format!(" [类型由用户选择，非数据库：{name}]"))
+}
+pub fn write_save_user_type_warning(l: Lang, u: zerocart_core::savetype::UserSave) -> String {
+    let name = save_type_choice(l, u);
+    loc!(l,
+        fr: format!("Type choisi par vous, absent de la base : {name}. S'il est faux, la sauvegarde sera abîmée."),
+        en: format!("Type chosen by you, not in the database: {name}. If it is wrong, the save will be damaged."),
+        ja: format!("DBにない、ユーザー選択の種類：{name}。誤りならセーブが壊れます。"),
+        zh: format!("类型由您选择，数据库中没有：{name}。若有误，存档将被损坏。"))
+}
+
 // ---- Mega Drive ----
 pub fn md_save_write_unsupported(l: Lang) -> String {
     loc!(l,
