@@ -125,16 +125,25 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             data.iter().collect::<std::collections::HashSet<_>>().len());
     }
     if let Some(path) = dump {
+        let mut detected = false;
         let size = match mode {
             _ if entry.is_some() => entry.as_ref().unwrap().rs as usize,
             CartMode::Dmg => parse_dmg(&header).map(|h| h.rom_size).filter(|&s| s > 0).ok_or("unknown ROM size")?,
             CartMode::Agb => {
-                eprintln!("warning: unknown cartridge, ROM size is a guess (32 MiB read)");
-                0x200_0000
+                let d = zerocart_core::detect_agb_rom_size(|a, n| dev.read_rom(a, n)).map_err(|e| match e {
+                    zerocart_core::DetectError::Blank => "cannot detect the ROM size: the start of the ROM is blank".to_string(),
+                    zerocart_core::DetectError::Read(e) => format!("detecting the ROM size: {e}"),
+                })?;
+                detected = true;
+                d.bytes
             }
         };
         let mut out = std::io::BufWriter::new(std::fs::File::create(&path)?);
-        println!("ROM size: {} KiB", size / 1024);
+        if detected {
+            println!("ROM size: {} KiB (detected by mirror, not from the database)", size / 1024);
+        } else {
+            println!("ROM size: {} KiB", size / 1024);
+        }
         let t0 = std::time::Instant::now();
         let show = |done: usize| {
             eprint!("\r{} / {} KiB ({:.1} KiB/s)", done / 1024, size / 1024, done as f64 / 1024.0 / t0.elapsed().as_secs_f64());

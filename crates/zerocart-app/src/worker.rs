@@ -1072,8 +1072,15 @@ impl Worker {
 
     fn read_rom(&self, d: &mut Dev, c: &Cart, tx: &Sender<Event>) -> Result<String, String> {
         let l = self.lang();
-        if c.rom_size == 0 {
-            return Err(msg::rom_size_unknown_db(l));
+        let mut rom_size = c.rom_size;
+        if rom_size == 0 {
+            if c.mode != CartMode::Agb {
+                return Err(msg::rom_size_unknown_db(l));
+            }
+            // GBA cartridge absent from the database: detect the size by ROM mirroring
+            let det = zerocart_core::detect_agb_rom_size(|a, n| d.r().read_agb_rom(a, n)).map_err(|_| msg::rom_size_unknown_db(l))?;
+            let _ = tx.send(Event::Progress { label: msg::rom_size_detected(l, &size_label(det.bytes)), done: 0, total: det.bytes as u64, kib_s: 0.0 });
+            rom_size = det.bytes;
         }
         let name = file_stem(c);
         let ext = if c.mode == CartMode::Agb { "gba" } else { "gb" };
@@ -1082,7 +1089,7 @@ impl Worker {
         let mut out = std::io::BufWriter::new(std::fs::File::create(&path).map_err(|e| e.to_string())?);
         let started = Instant::now();
         let label = msg::reading_rom(l, &c.title);
-        let total = c.rom_size as u64;
+        let total = rom_size as u64;
         let progress = |done: usize| {
             let kib_s = done as f32 / 1024.0 / started.elapsed().as_secs_f32().max(0.001);
             let _ = tx.send(Event::Progress { label: label.clone(), done: done as u64, total, kib_s });
@@ -1102,8 +1109,8 @@ impl Worker {
                 let mut crc = Crc32::new();
                 let (mut addr, block) = (0usize, 0x4000usize);
                 let mut res = Ok(());
-                while addr < c.rom_size {
-                    let n = block.min(c.rom_size - addr);
+                while addr < rom_size {
+                    let n = block.min(rom_size - addr);
                     match d.r().read_agb_rom(addr as u32, n) {
                         Ok(data) => {
                             crc.update(&data);

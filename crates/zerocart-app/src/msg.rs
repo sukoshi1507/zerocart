@@ -595,6 +595,13 @@ pub fn rom_size_unknown_db(l: Lang) -> String {
         zh: "ROM大小未知（游戏不在数据库中）")
     .into()
 }
+pub fn rom_size_detected(l: Lang, size: &str) -> String {
+    loc!(l,
+        fr: format!("taille de ROM détectée : {size}"),
+        en: format!("ROM size detected: {size}"),
+        ja: format!("ROMサイズを検出しました：{size}"),
+        zh: format!("已检测到ROM大小：{size}"))
+}
 pub fn rom_verified_crc(l: Lang, file: &str) -> String {
     loc!(l, fr: format!("ROM vérifiée (CRC base OK) : {file}"), en: format!("ROM verified (database CRC OK): {file}"), ja: format!("ROMを検証しました（DBのCRC一致）：{file}"), zh: format!("ROM已验证（数据库CRC一致）：{file}"))
 }

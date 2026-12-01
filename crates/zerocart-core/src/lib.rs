@@ -9,10 +9,12 @@ pub mod krikzz;
 pub mod mapper;
 pub mod megadrive;
 pub mod reader;
+pub mod romsize;
 pub mod transport;
 
 pub use configs::configs_dir;
 pub use device::{DumpSums, FlashProgrammer, CartMode, FirmwareInfo, GbxCart};
+pub use romsize::{detect_agb_rom_size, DetectError, DetectedSize};
 pub use reader::{CartKind, CartReader, ReaderInfo, ReaderKind, HEADER_LEN};
 pub use transport::{Transport, find_ports};
 

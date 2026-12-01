@@ -90,8 +90,17 @@ fn run() -> Result<(), String> {
             None => println!("database: no entry for this header"),
         }
         if let Some(file) = &gba_dump {
-            let e = entry.ok_or("unknown game: the ROM size is not known, refusing to guess")?;
-            let size = e.rs as usize;
+            let size = match &entry {
+                Some(e) => e.rs as usize,
+                None => {
+                    let d = zerocart_core::detect_agb_rom_size(|a, n| reader.read_rom(a, n)).map_err(|e| match e {
+                        zerocart_core::DetectError::Blank => "unknown game and the start of the ROM is blank: cannot detect the ROM size".to_string(),
+                        zerocart_core::DetectError::Read(e) => format!("detecting the ROM size: {e}"),
+                    })?;
+                    println!("ROM size: {} KiB (detected by mirror, not from the database)", d.bytes / 1024);
+                    d.bytes
+                }
+            };
             let mut out = std::io::BufWriter::new(std::fs::File::create(file).map_err(|e| e.to_string())?);
             let t0 = std::time::Instant::now();
             let mut all = Vec::with_capacity(size);
@@ -105,7 +114,10 @@ fn run() -> Result<(), String> {
             eprintln!();
             out.flush().map_err(|e| e.to_string())?;
             let crc = crc32(&all);
-            println!("CRC32 {crc:08x}: {}", if crc == e.rc { "matches the database: dump verified" } else { "does NOT match the database: dump may be corrupt" });
+            match &entry {
+                Some(e) => println!("CRC32 {crc:08x}: {}", if crc == e.rc { "matches the database: dump verified" } else { "does NOT match the database: dump may be corrupt" }),
+                None => println!("CRC32 {crc:08x} (no database entry to verify against)"),
+            }
         }
     }
     if gb_header || gb_dump.is_some() {

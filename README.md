@@ -93,6 +93,8 @@ saves (`.sav`) you want to write in `~/zerocart`; dumps are written there too.
 
 The tools that use the game database or the flash profiles (`--db` / `--configs` DIR) look for the `configs` directory in this order: `$ZEROCART_CONFIGS`, `/usr/share/zerocart/configs`, then `./configs`. An explicit `--db` / `--configs` always wins.
 
+A GBA cartridge that is not in the game database (a homebrew, for instance) has no known ROM size, since a GBA header has none. Zerocart then detects it by mirror detection (the ROM repeats above its real size; a few 4 KiB windows are compared) and says so. A cart whose ROM does not mirror is read as 32 MiB.
+
 - `zerocart --info | --dump-rom FILE | --dump-save FILE | --write-save FILE [--agb]` (GBFlash).
 - `zerocart-flash --probe [--agb]`, `--rewrite-sector N --rom FILE`, `--flash-rom FILE --backup BACKUP [--yes]`
   (GBFlash; a dry run unless `--yes`).
