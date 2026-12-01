@@ -10,6 +10,7 @@ pub mod mapper;
 pub mod megadrive;
 pub mod reader;
 pub mod romsize;
+pub mod savetype;
 pub mod transport;
 
 pub use configs::configs_dir;

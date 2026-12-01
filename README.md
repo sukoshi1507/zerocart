@@ -96,6 +96,7 @@ The tools that use the game database or the flash profiles (`--db` / `--configs`
 A GBA cartridge that is not in the game database (a homebrew, for instance) has no known ROM size, since a GBA header has none. Zerocart then detects it by mirror detection (the ROM repeats above its real size; a few 4 KiB windows are compared) and says so. A cart whose ROM does not mirror is read as 32 MiB.
 
 - `zerocart --info | --dump-rom FILE | --dump-save FILE | --write-save FILE [--agb]` (GBFlash).
+  For a GBA cartridge absent from the database (homebrew), `--dump-save FILE --agb --save-type sram32` reads a 32 KiB SRAM/FRAM save; Flash and EEPROM saves are not supported. In the app, the same choice is offered in a list when a GBA save is read or written for such a cartridge.
 - `zerocart-flash --probe [--agb]`, `--rewrite-sector N --rom FILE`, `--flash-rom FILE --backup BACKUP [--yes]`
   (GBFlash; a dry run unless `--yes`).
 - `zerocart-chis --info | --gba-header | --gba-dump FILE | --gb-header | --gb-dump FILE` (Chisflash, read only).

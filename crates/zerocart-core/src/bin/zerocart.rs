@@ -1,6 +1,7 @@
 //! Test CLI: `zerocart --info [--port /dev/ttyUSB0] [--agb]`, `zerocart --dump-rom FILE [--agb]`.
 use zerocart_core::db::{agb_save_name, crc32, Crc32, Database};
 use zerocart_core::mapper::DmgMapper;
+use zerocart_core::savetype::{resolve_agb, SaveSource, UserSave};
 use zerocart_core::header::{parse_agb, parse_dmg};
 use zerocart_core::transport::SerialTransport;
 use zerocart_core::{find_ports, CartMode, GbxCart};
@@ -25,7 +26,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let dump_save = arg_value(&args, "--dump-save");
     let write_save = arg_value(&args, "--write-save");
     if !args.iter().any(|a| a == "--info") && dump.is_none() && dump_save.is_none() && write_save.is_none() {
-        println!("usage: zerocart --info | --dump-rom FILE | --dump-save FILE (GBA SRAM)   [--port DEV] [--agb]  (read-only)");
+        println!("usage: zerocart --info | --dump-rom FILE | --dump-save FILE (GBA SRAM; --save-type sram32 if not in the database)   [--port DEV] [--agb]  (read-only)");
         return Ok(());
     }
     let port = match arg_value(&args, "--port") {
@@ -91,11 +92,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(path) = dump_save {
         let data = if agb {
-            let e = entry.as_ref().ok_or("unknown cartridge: save type needed from the database")?;
-            if !matches!(e.st, 3 | 7 | 8) {
-                return Err(format!("save type '{}' is not supported yet (SRAM only)", agb_save_name(e.st)).into());
-            }
-            dev.read_agb_sram(0, e.ss as usize)?
+            let user = arg_value(&args, "--save-type").map(|s| UserSave::parse(&s)).transpose()?;
+            let size = match resolve_agb(entry.as_ref().map(|e| (e.st, e.ss)), user) {
+                Ok((size, SaveSource::User)) => {
+                    println!("save type chosen by the user (not from the database): SRAM {} KiB", size / 1024);
+                    size
+                }
+                Ok((size, SaveSource::Database)) => size,
+                Err(None) => return Err("unknown cartridge: give the save type with --save-type sram32 (the only type supported)".into()),
+                Err(Some(st)) => return Err(format!("save type '{}' is not supported yet (SRAM only)", agb_save_name(st)).into()),
+            };
+            dev.read_agb_sram(0, size)?
         } else {
             let h = parse_dmg(&header).ok_or("header unreadable")?;
             let mapper = DmgMapper::from_cart_type(h.cart_type)
