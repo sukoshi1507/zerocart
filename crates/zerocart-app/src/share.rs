@@ -112,8 +112,23 @@ impl Backend for Service {
     }
 }
 
+/// Why ZeroSend could not start: the port it wanted and the system's reason (kept off the screen).
+pub struct StartError {
+    pub port: u16,
+    pub detail: String,
+}
+
 /// Starts ZeroSend: given the user interface of the received files and a "the list of devices changed" callback.
-pub type Starter = Box<dyn Fn(Arc<dyn Ui>, Arc<dyn Fn() + Send + Sync>) -> Result<Arc<dyn Backend>, String> + Send>;
+pub type Starter = Box<dyn Fn(Arc<dyn Ui>, Arc<dyn Fn() + Send + Sync>) -> Result<Arc<dyn Backend>, StartError> + Send>;
+
+/// The banner shown when ZeroSend cannot start. It fits the footer (about 40 characters).
+pub fn start_failed(l: Lang, port: u16) -> String {
+    loc!(l,
+        fr: format!("Port {port} occupé (LocalSend ouvert ?)"),
+        en: format!("Port {port} busy (LocalSend running?)"),
+        ja: format!("ポート{port}使用中（LocalSend起動中？）"),
+        zh: format!("端口{port}被占用（LocalSend已打开？）"))
+}
 
 /// The real ZeroSend: certificate in `~/.config/zerocart/send`, received files in the ZeroCart folder (`~/zerocart`).
 pub fn default_starter(receive_dir: PathBuf) -> Starter {
@@ -123,7 +138,7 @@ pub fn default_starter(receive_dir: PathBuf) -> Starter {
         let port = config.bind.port();
         Service::start(config, ui, on_change)
             .map(|s| Arc::new(s) as Arc<dyn Backend>)
-            .map_err(|e| format!("démarrage impossible (port {port} occupé ? ZeroSend ou LocalSend ouvert ?) : {e}"))
+            .map_err(|e| StartError { port, detail: e.to_string() })
     })
 }
 
@@ -232,7 +247,10 @@ impl Share {
         let on_change: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
             let _ = changed.lock().unwrap().send(ShareEvent::Changed);
         });
-        let backend = starter(ui, on_change)?;
+        let backend = starter(ui, on_change).map_err(|e| {
+            eprintln!("ZeroSend: cannot start on port {}: {}", e.port, e.detail);
+            start_failed(lang, e.port)
+        })?;
         Ok(Share { backend, tx, rx, screen: Screen::Devices, selected: 0, cancel: None, incoming: None, receiving: None, banner: None, out_dir, lang })
     }
 
@@ -511,6 +529,17 @@ impl Share {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn the_start_failure_banner_names_the_port_and_fits_the_footer() {
+        for l in [Lang::Fr, Lang::En, Lang::Ja, Lang::Zh] {
+            let msg = start_failed(l, 53317);
+            assert!(msg.contains("53317"), "{msg}");
+            assert!(!msg.contains("os error"), "{msg}");
+        }
+        assert!(start_failed(Lang::Fr, 53317).chars().count() <= 40);
+        assert!(start_failed(Lang::En, 53317).chars().count() <= 40);
+    }
 
     struct Fake {
         peers: Vec<Peer>,

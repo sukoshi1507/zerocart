@@ -22,6 +22,15 @@ pub fn render_splash(p: &mut Painter, lang: Lang, version: &str) {
     p.text_centered(&format!("v{version}"), 9, false, BORDER, 0, 140, SCREEN_W, 12);
 }
 
+/// The voltage line under each system tile. The decimal separator follows the language (French uses a comma).
+fn system_volts(lang: Lang, sys: System) -> &'static str {
+    match sys {
+        System::Gba => loc!(lang, fr: "3,3 V", en: "3.3 V", ja: "3.3 V", zh: "3.3 V"),
+        System::MegaDrive => "MD Flasher",
+        _ => "5 V",
+    }
+}
+
 /// One tile per system; `selected` is an index into [`System::ALL`].
 pub fn render_system(p: &mut Painter, lang: Lang, selected: usize, banner: Option<(&str, bool)>) {
     p.canvas.fill_rect(0, 0, SCREEN_W, SCREEN_H, BACKGROUND);
@@ -37,12 +46,7 @@ pub fn render_system(p: &mut Painter, lang: Lang, selected: usize, banner: Optio
         let size = icons::cells(sys.sprite()) * cell;
         icons::draw(p.canvas, sys.sprite(), x + (tile_w - size) / 2, top + 8, cell);
         p.text_centered(sys.label(), 10, sel, if sel { TEXT } else { DIM }, x, top + 64, tile_w, 14);
-        let v = match sys {
-            System::Gba => "3,3 V",
-            System::MegaDrive => "MD Flasher",
-            _ => "5 V",
-        };
-        p.text_centered(v, 9, false, if sel { PRIMARY } else { BORDER }, x, top + 78, tile_w, 12);
+        p.text_centered(system_volts(lang, *sys), 9, false, if sel { PRIMARY } else { BORDER }, x, top + 78, tile_w, 12);
     }
     p.footer(
         &[
@@ -143,6 +147,16 @@ pub fn render_placeholder(p: &mut Painter, lang: Lang, system: System, lines: &[
 mod tests {
     use super::*;
     use crate::{Canvas, Fonts};
+
+    #[test]
+    fn the_gba_voltage_uses_a_decimal_comma_only_in_french() {
+        assert_eq!(system_volts(Lang::Fr, System::Gba), "3,3 V");
+        for l in [Lang::En, Lang::Ja, Lang::Zh] {
+            assert_eq!(system_volts(l, System::Gba), "3.3 V");
+        }
+        assert_eq!(system_volts(Lang::Fr, System::Gb), "5 V");
+        assert_eq!(system_volts(Lang::Fr, System::MegaDrive), "MD Flasher");
+    }
 
     #[test]
     fn every_start_screen_renders_when_fonts_exist() {

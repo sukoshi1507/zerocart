@@ -78,7 +78,9 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     let ui = Arc::new(Terminal { accept_all: args.iter().any(|a| a == "--accept-all"), last_report: AtomicU64::new(99) });
-    let service = Service::start(config, ui, Arc::new(|| {})).map_err(|e| format!("cannot start: {e}"))?;
+    let port = config.bind.port();
+    let service = Service::start(config, ui, Arc::new(|| {}))
+        .map_err(|e| format!("cannot start: port {port} already in use (LocalSend or another ZeroCart running?): {e}"))?;
     println!("{} on port {}, fingerprint {}, discovery {}", service.alias(), service.port(), service.fingerprint(), if service.discovering() { "on" } else { "off" });
 
     if serve {
