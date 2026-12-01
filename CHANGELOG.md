@@ -8,7 +8,9 @@
 - The GBA voltage on the system screen follows the language ("3,3 V" in French, "3.3 V" elsewhere).
 - ZeroSend: the "port 53317 busy" banner is short enough to be read in full and names the port; the `zerocart-share` error names the port too.
 - Package: `iproute2` is now a dependency (ZeroSend discovery uses `ip`); `alsa-utils` is only recommended (the app runs without sound).
-- Not tested on hardware: no cartridge reader was available. The cartridge commands are unchanged apart from where they find `configs/`.
+- GBA cartridge absent from the database (homebrew): the ROM can now be dumped. The size is detected by mirroring (the ROM repeats above its real size; windows are compared at 256 KiB, 512 KiB ... 16 MiB, else 32 MiB), for GBFlash / GBxCart RW and for the Chisflash, in the app, in `zerocart --dump-rom` and in `zerocart-chis --gba-dump`. The screen says the size was detected, not read from the database. Without a database entry there is no CRC to check against. A cartridge whose ROM does not mirror (some flash carts) is reported as 32 MiB.
+- GBA cartridge absent from the database: the save can be read and written after choosing its type in a list (only SRAM / FRAM 32 KiB is offered: Flash and EEPROM saves are not handled by the readers' code yet). Writing keeps the confirmation (with a warning that the type was chosen by hand), the backup before writing and the read-back check. Command line: `zerocart --dump-save --save-type sram32`.
+- Not tested on hardware: no cartridge reader was available (the new ROM size detection and save choice are covered by unit tests with a simulated cartridge only). The other cartridge commands are unchanged apart from where they find `configs/`.
 
 ## 1.2.3
 
