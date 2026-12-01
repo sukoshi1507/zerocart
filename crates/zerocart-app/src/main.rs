@@ -46,12 +46,7 @@ fn find_db(args: &[String]) -> PathBuf {
     if let Some(a) = arg(args, "--db") {
         return a.into();
     }
-    for c in ["/usr/share/zerocart/configs", "configs"] {
-        if std::path::Path::new(c).join("db_AGB.json").exists() {
-            return c.into();
-        }
-    }
-    "/usr/share/zerocart/configs".into()
+    zerocart_core::configs_dir()
 }
 
 /// Test aid: `--png out.png --share devices|none|files|confirm|input|sending|waiting|incoming|receiving` draws a sharing screen.

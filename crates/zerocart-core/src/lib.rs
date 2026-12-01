@@ -1,5 +1,6 @@
 //! Serial protocol, device detection and ROM header parsing for GBxCart RW (ported from FlashGBX).
 pub mod chis;
+pub mod configs;
 pub mod db;
 pub mod device;
 pub mod fwupdate;
@@ -10,6 +11,7 @@ pub mod megadrive;
 pub mod reader;
 pub mod transport;
 
+pub use configs::configs_dir;
 pub use device::{DumpSums, FlashProgrammer, CartMode, FirmwareInfo, GbxCart};
 pub use reader::{CartKind, CartReader, ReaderInfo, ReaderKind, HEADER_LEN};
 pub use transport::{Transport, find_ports};

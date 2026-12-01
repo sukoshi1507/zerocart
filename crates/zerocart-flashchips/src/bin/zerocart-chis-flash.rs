@@ -73,7 +73,7 @@ fn setup(args: &[String]) -> Result<Setup, String> {
     if std::path::Path::new(&backup).exists() {
         return Err(format!("{backup} already exists: refusing to overwrite a backup"));
     }
-    let (profiles, _) = load_dir(std::path::Path::new(&arg(args, "--configs").unwrap_or_else(|| "configs".into())));
+    let (profiles, _) = load_dir(std::path::Path::new(&arg(args, "--configs").unwrap_or_else(|| zerocart_core::configs_dir().to_string_lossy().into_owned())));
     let port = chis::find_ports().into_iter().next().ok_or("no Chisflash found (USB 0483:0721)")?;
     let mut r = Chis::new(SerialTransport::open(&port, BAUD).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     println!("Chisflash on {port}");

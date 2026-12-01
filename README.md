@@ -91,6 +91,8 @@ saves (`.sav`) you want to write in `~/zerocart`; dumps are written there too.
 
 ## Command line tools
 
+The tools that use the game database or the flash profiles (`--db` / `--configs` DIR) look for the `configs` directory in this order: `$ZEROCART_CONFIGS`, `/usr/share/zerocart/configs`, then `./configs`. An explicit `--db` / `--configs` always wins.
+
 - `zerocart --info | --dump-rom FILE | --dump-save FILE | --write-save FILE [--agb]` (GBFlash).
 - `zerocart-flash --probe [--agb]`, `--rewrite-sector N --rom FILE`, `--flash-rom FILE --backup BACKUP [--yes]`
   (GBFlash; a dry run unless `--yes`).

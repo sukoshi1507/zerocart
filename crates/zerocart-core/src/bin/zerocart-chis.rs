@@ -72,7 +72,7 @@ fn run() -> Result<(), String> {
         Some(fw) => println!("firmware: ChisFlash Beggar Boost ({fw}): answers the 55 AA probe"),
         None => println!("firmware: original (no answer to the 55 AA probe)"),
     }
-    let db_dir = PathBuf::from(arg(&args, "--db").unwrap_or_else(|| "configs".into()));
+    let db_dir = PathBuf::from(arg(&args, "--db").unwrap_or_else(|| zerocart_core::configs_dir().to_string_lossy().into_owned()));
 
     if gba_header || gba_dump.is_some() {
         let header = reader.read_rom(0, 0xC0).map_err(|e| format!("reading the GBA header: {e}"))?;
