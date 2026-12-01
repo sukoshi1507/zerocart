@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.4
+
+- Fixes the app not starting on a stock Debian image: it asked for `NotoSansCJK-Medium.ttc`, which the `fonts-noto-cjk` package does not ship (only Regular and Bold), and quit at once with nothing on screen. The fonts now fall back from Medium to Bold to Regular, so any Noto Sans CJK file is enough.
+- A failure at startup is now also written to `~/.config/zerocart/error.log` (APPLaunch does not show the standard error of an app that quits at once).
+- The command-line tools (`zerocart`, `zerocart-chis`, `zerocart-flash`, `zerocart-chis-flash`, `zerocart-chis-gba-flash`) no longer look for `configs/` in the current directory only: `$ZEROCART_CONFIGS`, then `/usr/share/zerocart/configs`, then `./configs`. Before, outside that folder they loaded no flash profile and no game database, so a known cartridge could not be identified. `--db` and `--configs` still win.
+- The GBA voltage on the system screen follows the language ("3,3 V" in French, "3.3 V" elsewhere).
+- ZeroSend: the "port 53317 busy" banner is short enough to be read in full and names the port; the `zerocart-share` error names the port too.
+- Package: `iproute2` is now a dependency (ZeroSend discovery uses `ip`); `alsa-utils` is only recommended (the app runs without sound).
+- Not tested on hardware: no cartridge reader was available. The cartridge commands are unchanged apart from where they find `configs/`.
+
 ## 1.2.3
 
 - Mega Drive flash: fixes cartridges that failed the verification at the end and were left with a blank boot block (no header, no vectors, not bootable). On some chips (seen on a Macronix one: eight 8 KiB boot sectors) erasing one small sector erases the whole 64 KiB boot block, so the sectors written one by one were wiped by the next erase and only the last one survived. After the sector loop the small sectors are now checked again and mended: erased first, programmed after. The mending is reported as one retry. Found by flashing `blacktiger_MD_v2.0.1.bin` on a cartridge that no longer worked since the serial mode.
