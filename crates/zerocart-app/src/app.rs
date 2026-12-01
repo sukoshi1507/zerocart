@@ -1200,11 +1200,11 @@ mod tests {
     #[test]
     fn a_zerosend_that_cannot_start_says_why_and_stays_on_the_systems() {
         let (mut a, _rx) = fresh(vec![]);
-        a.set_share_starter(Box::new(|_, _| Err("port 53317 occupé".into())));
+        a.set_share_starter(Box::new(|_, _| Err(crate::share::StartError { port: 53317, detail: "Address already in use (os error 98)".into() })));
         down(&mut a, Key::Esc);
         down(&mut a, Key::Char('S'));
         assert_eq!(a.stage, Stage::System);
-        assert_eq!(a.banner, Some(("port 53317 occupé".to_string(), true)));
+        assert_eq!(a.banner, Some((crate::share::start_failed(Lang::Fr, 53317), true)));
     }
 
     #[test]
