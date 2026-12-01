@@ -52,7 +52,7 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     let agb = args.iter().any(|a| a == "--agb");
-    let (profiles, errors) = load_dir(std::path::Path::new(&arg(&args, "--configs").unwrap_or_else(|| "configs".into())));
+    let (profiles, errors) = load_dir(std::path::Path::new(&arg(&args, "--configs").unwrap_or_else(|| zerocart_core::configs_dir().to_string_lossy().into_owned())));
     if !errors.is_empty() {
         eprintln!("warning: {} profile(s) could not be read: {}", errors.len(), errors.join("; "));
     }

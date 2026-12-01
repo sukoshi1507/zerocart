@@ -57,7 +57,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             None => println!("header unreadable"),
         },
     }
-    let db_dir = arg_value(&args, "--db").unwrap_or_else(|| "configs".into());
+    let db_dir = arg_value(&args, "--db").unwrap_or_else(|| zerocart_core::configs_dir().to_string_lossy().into_owned());
     let db_file = if agb { "db_AGB.json" } else { "db_DMG.json" };
     let entry = Database::load(&std::path::Path::new(&db_dir).join(db_file)).ok().and_then(|db| {
         (if agb { db.lookup_agb(&header) } else { db.lookup_dmg(&header) }).cloned()
