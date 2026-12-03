@@ -15,6 +15,7 @@ zerocart-flashchips = { path = "../zerocart-flashchips" }
 zerocart-ui = { path = "../zerocart-ui" }
 zerocart-send = { path = "../zerocart-send" }
 png = "0.17"
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"

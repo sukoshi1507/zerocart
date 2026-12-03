@@ -11,12 +11,13 @@ mod msg;
 mod screenshot;
 mod settings;
 mod share;
+mod signals;
 mod worker;
 
 use app::App;
 use zerocart_ui::{CartView, ProgressView, ReaderView, Tab, View};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU8};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -226,8 +227,9 @@ fn main() {
         out_dir: out_dir.clone(),
         db_dir: find_db(&args),
     };
+    signals::install();
     let handle = std::thread::spawn(move || worker.run(cmd_rx, ev_tx));
-    let mut app = App::new(lang, cmd_tx.clone(), cancel, out_dir);
+    let mut app = App::new(lang, cmd_tx.clone(), cancel.clone(), out_dir);
     app.lang_cell = Some(lang_cell);
     if args.iter().any(|a| a == "--no-sound") {
         app.mute();
@@ -266,7 +268,7 @@ fn main() {
     script.reverse();
     let exit_when_done = args.iter().any(|a| a == "--exit-after-idle");
     let mut transfer_seen = false;
-    while !app.want_quit {
+    while !app.want_quit && !signals::requested() {
         let now = Instant::now();
         app.tick(now);
         if !app.busy() && !script.is_empty() {
@@ -304,6 +306,10 @@ fn main() {
             }
         }
         std::thread::sleep(Duration::from_millis(20));
+    }
+    if signals::requested() {
+        // Stops a transfer that can still be stopped, so that the worker reaches `Quit` before SIGKILL.
+        cancel.store(true, Ordering::SeqCst);
     }
     let _ = cmd_tx.send(worker::Cmd::Quit);
     let _ = handle.join(); // powers the cartridge off before leaving

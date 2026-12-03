@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.5
+
+- SIGTERM (Esc held on Gh0st OS), SIGINT and SIGHUP no longer kill the app on the spot: a transfer that can still be cancelled is cancelled, and the app leaves by its normal way out, which powers the cartridge off. An erase or write past the point of no return still cannot be stopped, and the system kills the app after 3 s. Checked on the device without a cartridge reader (SIGTERM, SIGINT and SIGHUP end the app with status 0); cancelling a transfer and powering a cartridge off were not tested on hardware.
+
 ## 1.2.4
 
 - Fixes the app not starting on a stock Debian image: it asked for `NotoSansCJK-Medium.ttc`, which the `fonts-noto-cjk` package does not ship (only Regular and Bold), and quit at once with nothing on screen. The fonts now fall back from Medium to Bold to Regular, so any Noto Sans CJK file is enough.
