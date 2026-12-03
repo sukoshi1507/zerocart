@@ -5,13 +5,13 @@ mod app;
 mod batch;
 mod jingle;
 mod fb;
+mod gh0st;
 mod readers;
 mod input;
 mod msg;
 mod screenshot;
 mod settings;
 mod share;
-mod signals;
 mod worker;
 
 use app::App;
@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use input::{KeyRouter, Keypad};
 use zerocart_ui::widgets::Painter;
 use zerocart_ui::{Canvas, Fonts, Lang, SCREEN_H, SCREEN_W};
@@ -227,7 +227,7 @@ fn main() {
         out_dir: out_dir.clone(),
         db_dir: find_db(&args),
     };
-    signals::install();
+    gh0st::catch_signals();
     let handle = std::thread::spawn(move || worker.run(cmd_rx, ev_tx));
     let mut app = App::new(lang, cmd_tx.clone(), cancel.clone(), out_dir);
     app.lang_cell = Some(lang_cell);
@@ -268,14 +268,19 @@ fn main() {
     script.reverse();
     let exit_when_done = args.iter().any(|a| a == "--exit-after-idle");
     let mut transfer_seen = false;
-    while !app.want_quit && !signals::requested() {
+    let mut shell = gh0st::Shell::new(Instant::now());
+    while !app.want_quit && !gh0st::quit_requested() {
         let now = Instant::now();
+        if shell.follow(now, &mut keypads, &mut router, Keypad::discover) == Some(gh0st::Change::Resume) {
+            framebuffer.invalidate();
+        }
         app.tick(now);
         if !app.busy() && !script.is_empty() {
             let k = script.pop().unwrap();
             app.on_routed(input::Routed::Down(k));
         }
         transfer_seen |= app.progress.is_some();
+        shell.link.awake(app.busy() || app.progress.is_some());
         if exit_when_done && transfer_seen && app.progress.is_none() && app.banner.is_some() {
             if let Some((m, e)) = &app.banner {
                 eprintln!("zerocart: {} {m}", if *e { "ERROR" } else { "OK" });
@@ -284,6 +289,7 @@ fn main() {
         }
         for kp in &mut keypads {
             for ev in kp.poll() {
+                shell.touch(now);
                 for r in router.on_event(ev, now) {
                     app.on_routed(r);
                 }
@@ -298,16 +304,16 @@ fn main() {
                 fonts = f;
             }
         }
-        if app.take_dirty() {
+        if shell.frame(app.take_dirty(), now) {
             let mut p = Painter { canvas: &mut canvas, fonts: &fonts };
             app.render(&mut p);
             if let Err(e) = framebuffer.present(&canvas) {
                 eprintln!("zerocart: framebuffer: {e}");
             }
         }
-        std::thread::sleep(Duration::from_millis(20));
+        shell.sleep(keypads.iter().map(Keypad::fd), now);
     }
-    if signals::requested() {
+    if gh0st::quit_requested() {
         // Stops a transfer that can still be stopped, so that the worker reaches `Quit` before SIGKILL.
         cancel.store(true, Ordering::SeqCst);
     }

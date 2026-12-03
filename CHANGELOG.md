@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.6
+
+- Gh0st OS: closing the app (Esc held, SIGTERM) now takes its normal way out, in a few milliseconds.
+- The app speaks the Gh0st OS shell link: it pauses cleanly behind other apps, and a dump or a flash goes on behind and with the screen
+  dark instead of being frozen in the middle of the serial exchange (not tested with a cartridge reader).
+- The screen and the keyboard are those the launcher names (`LV_LINUX_FBDEV_DEVICE`, `LV_LINUX_KEYBOARD_DEVICE`), with
+  the previous detection as a fallback.
+- A quiet app wakes 4 times a second instead of 50, and still answers a key at once.
+- `.desktop` file: `X-Gh0st-Permissions=network` and `X-Gh0st-Background=true`.
+
 ## 1.2.5
 
 - SIGTERM (Esc held on Gh0st OS), SIGINT and SIGHUP no longer kill the app on the spot: a transfer that can still be cancelled is cancelled, and the app leaves by its normal way out, which powers the cartridge off. An erase or write past the point of no return still cannot be stopped, and the system kills the app after 3 s. Checked on the device without a cartridge reader (SIGTERM, SIGINT and SIGHUP end the app with status 0); cancelling a transfer and powering a cartridge off were not tested on hardware.

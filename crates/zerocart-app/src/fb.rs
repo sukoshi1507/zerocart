@@ -50,9 +50,14 @@ fn find(w: usize, h: usize) -> Option<(String, usize)> {
 
 impl Framebuffer {
     pub fn open(w: usize, h: usize) -> Result<Self, String> {
-        let (path, stride) = find(w, h).ok_or_else(|| format!("no {w}x{h} 16 bpp framebuffer found"))?;
+        let (path, stride) = crate::gh0st::screen(w, h).or_else(|| find(w, h)).ok_or_else(|| format!("no {w}x{h} 16 bpp framebuffer found"))?;
         let file = OpenOptions::new().write(true).open(&path).map_err(|e| format!("cannot open {path}: {e}"))?;
         Ok(Self { file, stride, width: w, previous: std::cell::RefCell::new(Vec::new()) })
+    }
+
+    /// Forgets what is on the screen: the next frame is written whole.
+    pub fn invalidate(&self) {
+        self.previous.borrow_mut().clear();
     }
 
     /// Writes the rows of the canvas that changed since the last call (the whole canvas the first time).

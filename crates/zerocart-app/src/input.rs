@@ -227,8 +227,27 @@ impl Keypad {
         Some(Self { file, shift: false, buf: Vec::new() })
     }
 
+    /// The device's file descriptor, to wait on.
+    pub fn fd(&self) -> std::os::fd::RawFd {
+        std::os::fd::AsRawFd::as_raw_fd(&self.file)
+    }
+
+    /// The keyboard the launcher names, else the internal one under its stable names. Gh0st OS gives each app a
+    /// keyboard of its own there, which `/sys` does not describe.
+    fn named() -> Option<Self> {
+        let env = std::env::var_os("LV_LINUX_KEYBOARD_DEVICE").filter(|p| !p.is_empty()).map(PathBuf::from);
+        let stable = ["/dev/input/cardputer-zero-internal", "/dev/input/by-path/platform-3f804000.i2c-event"];
+        env.into_iter().chain(stable.map(PathBuf::from)).find_map(|path| {
+            let file = fs::OpenOptions::new().read(true).custom_flags(0o4000 /* O_NONBLOCK */).open(path).ok()?;
+            Some(Self { file, shift: false, buf: Vec::new() })
+        })
+    }
+
     /// Opens every keyboard device found in /dev/input (normally one).
     pub fn discover() -> Vec<Self> {
+        if let Some(k) = Self::named() {
+            return vec![k];
+        }
         let Ok(rd) = fs::read_dir("/dev/input") else { return Vec::new() };
         let mut paths: Vec<PathBuf> =
             rd.flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("event"))).collect();
