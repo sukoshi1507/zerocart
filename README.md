@@ -116,6 +116,13 @@ cargo test --release
 packaging/build-deb.sh        # needs the aarch64 Rust target and aarch64-linux-gnu-gcc; output in dist/
 ```
 
+## On a desktop Linux
+
+The same application runs in a window (Wayland or X11): the 320x170 screen enlarged by a whole number, and the
+computer's keyboard (the arrow keys work as they are). `packaging/install-desktop.sh` builds it, installs it under
+`~/.local` with an entry in the application launcher, and prints what is needed to open the readers (serial port group,
+udev rule of the MD Dumper). ZeroSend needs port 53317: quit LocalSend first.
+
 ## Licence
 
 GPL-3.0-or-later (the protocol and the databases come from FlashGBX, GPL-3.0). Some files copied from ZeroTag stay

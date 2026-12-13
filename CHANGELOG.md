@@ -4,6 +4,7 @@
 
 - Mega Drive: support for X-death's **MD Dumper** (ROM and save dump, save write, flashing of known chips, serial flash
   mode). Not yet tried on hardware.
+- ZeroCart also runs in a window on a desktop Linux (`packaging/install-desktop.sh`).
 
 ## 1.2.6
 

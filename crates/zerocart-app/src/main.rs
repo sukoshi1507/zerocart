@@ -1,10 +1,14 @@
-//! ZeroCart for the CardputerZero.
+//! ZeroCart for the CardputerZero; in a window on a desktop with the feature `desktop`.
 //!   zerocart-app [--db DIR] [--out DIR] [--lang fr|en|ja|zh] [--png OUT.png --tab info|actions|tools --reader gbflash|chis]
 //! `--png` renders a demo frame to a file and exits (no display, no reader): used to check the screens.
 mod app;
 mod batch;
+#[cfg(feature = "desktop")]
+mod desktop;
 mod jingle;
+#[cfg(not(feature = "desktop"))]
 mod fb;
+#[cfg_attr(feature = "desktop", allow(dead_code))] // the window only uses its signals
 mod gh0st;
 mod readers;
 mod input;
@@ -20,7 +24,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::Arc;
+#[cfg(not(feature = "desktop"))]
 use std::time::Instant;
+#[cfg(not(feature = "desktop"))]
 use input::{KeyRouter, Keypad};
 use zerocart_ui::widgets::Painter;
 use zerocart_ui::{Canvas, Fonts, Lang, SCREEN_H, SCREEN_W};
@@ -200,7 +206,7 @@ fn fatal(msg: &str) -> ! {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let lang = settings::initial_lang(arg(&args, "--lang").as_deref());
-    let mut fonts = match Fonts::load(lang) {
+    let fonts = match Fonts::load(lang) {
         Ok(f) => f,
         Err(e) => fatal(&e),
     };
@@ -211,10 +217,6 @@ fn main() {
         }
         return;
     }
-    let framebuffer = match fb::Framebuffer::open(SCREEN_W as usize, SCREEN_H as usize) {
-        Ok(f) => f,
-        Err(e) => fatal(&e.to_string()),
-    };
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| "/tmp".into()));
     let out_dir = arg(&args, "--out").map(PathBuf::from).unwrap_or_else(|| home.join("zerocart"));
     let cancel = Arc::new(AtomicBool::new(false));
@@ -258,15 +260,42 @@ fn main() {
         };
         app.start_with(kind, system);
     }
-    let mut keypads = Keypad::discover();
-    let mut router = KeyRouter::default();
-    let mut canvas = Canvas::new(SCREEN_W, SCREEN_H, 0);
-    // Test aid: `--press Right,Enter` sends these keys once the first detection has finished, and `--exit-after-idle`
-    // quits when a transfer ends (the APPLaunch keyboard is not reachable over ssh).
+    // Test aid: `--press Right,Enter` sends these keys once the first detection has finished.
     let mut script: Vec<input::Key> = arg(&args, "--press")
         .map(|s| s.split(',').filter_map(parse_key).collect())
         .unwrap_or_default();
     script.reverse();
+    #[cfg(feature = "desktop")]
+    if let Err(e) = desktop::run(app, ev_rx, fonts, script) {
+        fatal(&e);
+    }
+    #[cfg(not(feature = "desktop"))]
+    run_panel(&args, app, ev_rx, fonts, script);
+    // a window can be closed at any time, the device quits only from an idle screen or when told to
+    if cfg!(feature = "desktop") || gh0st::quit_requested() {
+        // Stops a transfer that can still be stopped, so that the worker reaches `Quit` before SIGKILL.
+        cancel.store(true, Ordering::SeqCst);
+    }
+    let _ = cmd_tx.send(worker::Cmd::Quit);
+    let _ = handle.join(); // powers the cartridge off before leaving
+}
+
+/// The CardputerZero: its framebuffer and its keyboard.
+#[cfg(not(feature = "desktop"))]
+fn run_panel(
+    args: &[String],
+    mut app: App,
+    ev_rx: std::sync::mpsc::Receiver<worker::Event>,
+    mut fonts: Fonts,
+    mut script: Vec<input::Key>,
+) {
+    let framebuffer = match fb::Framebuffer::open(SCREEN_W as usize, SCREEN_H as usize) {
+        Ok(f) => f,
+        Err(e) => fatal(&e.to_string()),
+    };
+    let mut keypads = Keypad::discover();
+    let mut router = KeyRouter::default();
+    let mut canvas = Canvas::new(SCREEN_W, SCREEN_H, 0);
     let exit_when_done = args.iter().any(|a| a == "--exit-after-idle");
     let mut transfer_seen = false;
     let mut shell = gh0st::Shell::new(Instant::now());
@@ -314,10 +343,4 @@ fn main() {
         }
         shell.sleep(keypads.iter().map(Keypad::fd), now);
     }
-    if gh0st::quit_requested() {
-        // Stops a transfer that can still be stopped, so that the worker reaches `Quit` before SIGKILL.
-        cancel.store(true, Ordering::SeqCst);
-    }
-    let _ = cmd_tx.send(worker::Cmd::Quit);
-    let _ = handle.join(); // powers the cartridge off before leaving
 }

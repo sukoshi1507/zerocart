@@ -16,6 +16,12 @@ zerocart-ui = { path = "../zerocart-ui" }
 zerocart-send = { path = "../zerocart-send" }
 png = "0.17"
 libc = "0.2"
+winit = { version = "0.30", optional = true }
+softbuffer = { version = "0.4", optional = true }
+
+[features]
+# a window on a desktop Linux instead of the CardputerZero's framebuffer and keyboard
+desktop = ["dep:winit", "dep:softbuffer"]
 
 [dev-dependencies]
 tempfile = "3"
