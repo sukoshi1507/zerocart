@@ -4,6 +4,8 @@
 //! Hardware independent: it only looks at bytes. The layout of the header is the public Sega one; the plausibility
 //! rules (what a usable ROM size is, how the region letter is read) follow https://github.com/jfryman/flashkit-md-dotnet
 //! (MIT, see THIRD_PARTY.md).
+use crate::krikzz::MdDump;
+use crate::Result;
 
 /// A Mega Drive cartridge owns 0x000000-0x3FFFFF; the Mega-CD uses 0x400000-0x7FFFFF. Flat 8 MiB flash carts exist,
 /// nothing bigger is accepted.
@@ -73,6 +75,20 @@ pub fn region_name(header: &[u8]) -> &'static str {
         b'E' | b'A' | b'8' | 8 => "Europe",
         _ => "Unknown",
     }
+}
+
+/// What the two Mega Drive programmers ([`crate::krikzz`] and [`crate::mddumper`]) have in common. Flashing is not
+/// part of it: the two work too differently.
+pub trait MdProgrammer {
+    fn read_header(&mut self) -> Result<Option<MdHeader>>;
+    /// Dumps `size` bytes of ROM into `out`; `progress(done)` returns false to cancel.
+    fn dump_rom(&mut self, size: usize, out: &mut dyn std::io::Write, progress: &mut dyn FnMut(usize) -> bool) -> Result<MdDump>;
+    /// The save RAM as a word stream of `2 * save_bytes` bytes, data on the odd bytes.
+    fn read_save_stream(&mut self, save_bytes: usize) -> Result<Vec<u8>>;
+    /// DESTRUCTIVE. Writes such a stream and reads it back.
+    fn write_save_stream(&mut self, stream: &[u8]) -> Result<()>;
+    /// Whether a real save RAM answers (writes to it and puts the content back).
+    fn ram_present(&mut self) -> Result<bool>;
 }
 
 /// Parses the header from at least [`HEADER_LEN`] bytes read from address 0. Returns `None` only when the buffer is

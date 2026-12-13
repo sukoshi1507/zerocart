@@ -24,6 +24,8 @@ pub enum ReaderKind {
     Chisflash,
     /// Krikzz's Mega Drive cartridge programmer. PLACEHOLDER: planned, not implemented ([`crate::krikzz`]).
     KrikzzMd,
+    /// X-death's MD Dumper ([`crate::mddumper`]), Mega Drive.
+    MdDumper,
 }
 
 impl ReaderKind {
@@ -32,6 +34,7 @@ impl ReaderKind {
             Self::GbxCart => "GBxCart RW / GBFlash",
             Self::Chisflash => "Chisflash",
             Self::KrikzzMd => "MD Flasher",
+            Self::MdDumper => "MD Dumper",
         }
     }
 
@@ -39,7 +42,7 @@ impl ReaderKind {
     pub fn cart_kinds(self) -> &'static [CartKind] {
         match self {
             Self::GbxCart | Self::Chisflash => &[CartKind::Gb, CartKind::Gba],
-            Self::KrikzzMd => &[CartKind::MegaDrive],
+            Self::KrikzzMd | Self::MdDumper => &[CartKind::MegaDrive],
         }
     }
 

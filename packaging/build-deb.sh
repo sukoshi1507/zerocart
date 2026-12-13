@@ -40,7 +40,9 @@ done
 echo "== staging $STAGE"
 rm -rf "$STAGE"
 install -d -m 755 "$STAGE/DEBIAN" "$STAGE/usr/bin" "$STAGE/usr/share/zerocart/configs" \
-    "$STAGE/usr/share/APPLaunch/applications" "$STAGE/usr/share/APPLaunch/share/images" "$STAGE/usr/share/doc/zerocart"
+    "$STAGE/usr/share/APPLaunch/applications" "$STAGE/usr/share/APPLaunch/share/images" "$STAGE/usr/share/doc/zerocart" \
+    "$STAGE/usr/lib/udev/rules.d"
+install -m 644 "$ROOT/packaging/60-zerocart-mddumper.rules" "$STAGE/usr/lib/udev/rules.d/"
 for b in zerocart-app zerocart zerocart-flash zerocart-chis zerocart-chis-flash zerocart-chis-gba-flash zerocart-md zerocart-share; do
     install -m 755 "$BINDIR/$b" "$STAGE/usr/bin/$b"
 done

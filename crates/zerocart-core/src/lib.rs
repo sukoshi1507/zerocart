@@ -7,6 +7,7 @@ pub mod fwupdate;
 pub mod header;
 pub mod krikzz;
 pub mod mapper;
+pub mod mddumper;
 pub mod megadrive;
 pub mod reader;
 pub mod romsize;

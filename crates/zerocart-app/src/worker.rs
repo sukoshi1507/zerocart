@@ -6,6 +6,8 @@ use zerocart_core::header::{parse_agb, parse_dmg};
 use zerocart_core::mapper::DmgMapper;
 use zerocart_core::chis::{self, Chis};
 use zerocart_core::transport::SerialTransport;
+use zerocart_core::mddumper::{FlashStep, MdDumper, UsbFs};
+use zerocart_core::megadrive::MdProgrammer;
 use zerocart_core::{find_ports, CartMode, CartReader, GbxCart};
 use zerocart_flashchips::FlashBus;
 use crate::msg;
@@ -59,9 +61,55 @@ pub enum Event {
     BatchResult(Result<String, String>),
 }
 
-/// The Krikzz programmer and the header of the cartridge in it.
+/// The Mega Drive programmer that is plugged in.
+enum MdKit {
+    Krikzz(zerocart_core::krikzz::FlashKit<SerialTransport>),
+    Dumper(MdDumper<UsbFs>),
+}
+
+impl MdKit {
+    fn p(&mut self) -> &mut dyn MdProgrammer {
+        match self {
+            MdKit::Krikzz(k) => k,
+            MdKit::Dumper(d) => d,
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        match self {
+            MdKit::Krikzz(_) => "MD Flasher",
+            MdKit::Dumper(_) => "MD Dumper",
+        }
+    }
+
+    fn view(&self) -> ReaderView {
+        let firmware = match self {
+            MdKit::Krikzz(_) => String::new(),
+            MdKit::Dumper(d) => format!("{}.{}", d.version.0, d.version.1),
+        };
+        ReaderView { name: self.name().into(), firmware, voltage: "" }
+    }
+
+    /// Whether a flash chip that can be written answers (nothing is erased).
+    fn chip_answers(&mut self) -> zerocart_core::Result<bool> {
+        Ok(match self {
+            MdKit::Krikzz(k) => k.read_geometry()?.is_some(),
+            MdKit::Dumper(d) => zerocart_core::mddumper::Chip::lookup(d.flash_id()?).is_some(),
+        })
+    }
+}
+
+/// How the chip of the cartridge is going to be written.
+enum FlashPlan {
+    /// Krikzz: only the sectors that differ.
+    Sectors(zerocart_core::krikzz::FlashGeometry),
+    /// MD Dumper: the firmware erases the whole chip.
+    Chip(zerocart_core::mddumper::Chip),
+}
+
+/// The programmer and the header of the cartridge in it.
 struct MdState {
-    kit: zerocart_core::krikzz::FlashKit<SerialTransport>,
+    kit: MdKit,
     header: Option<zerocart_core::megadrive::MdHeader>,
     /// Whether the chip can be written above 0x400000: `None` until it was tested (the test is made when an image
     /// that big is written), `Some(false)` on a cartridge wired as a 4 MiB one.
@@ -190,17 +238,18 @@ impl Worker {
                 }
             }
             match cmd {
-                Cmd::Connect(zerocart_core::ReaderKind::KrikzzMd) => {
+                Cmd::Connect(k @ (zerocart_core::ReaderKind::KrikzzMd | zerocart_core::ReaderKind::MdDumper)) => {
                     if let Some(mut d) = dev.take() {
                         let _ = d.r().close();
                     }
                     cart = None;
                     kind = None;
                     md = None;
-                    match self.md_connect() {
-                        Ok((kit, view)) => {
+                    match self.md_connect(k) {
+                        Ok(kit) => {
+                            let view = kit.view();
                             md = Some(MdState { kit, header: None, upper: None });
-                            kind = Some(zerocart_core::ReaderKind::KrikzzMd);
+                            kind = Some(k);
                             let _ = tx.send(Event::Connected(Ok(view)));
                         }
                         Err(e) => {
@@ -303,13 +352,18 @@ impl Worker {
         }
     }
 
-    /// Opens the Krikzz programmer (the handshake refuses any other device) and keeps it for the commands that follow.
-    fn md_connect(&self) -> Result<(zerocart_core::krikzz::FlashKit<SerialTransport>, ReaderView), String> {
+    /// Opens the Mega Drive programmer of `kind` (the handshake refuses any other device).
+    fn md_connect(&self, kind: zerocart_core::ReaderKind) -> Result<MdKit, String> {
         let l = self.lang();
+        if kind == zerocart_core::ReaderKind::MdDumper {
+            if zerocart_core::mddumper::find_ports().is_empty() {
+                return Err(msg::not_found(l, "MD Dumper"));
+            }
+            return UsbFs::open().and_then(MdDumper::connect).map(MdKit::Dumper).map_err(|e| msg::md_board_no_answer(l, &e.to_string()));
+        }
         let port = zerocart_core::krikzz::find_ports().into_iter().next().ok_or_else(|| msg::not_found(l, "MD Flasher"))?;
         let t = SerialTransport::open(&port, 9600).map_err(|e| format!("{port} : {e}"))?;
-        let kit = zerocart_core::krikzz::FlashKit::connect(t).map_err(|e| msg::md_board_no_answer(l, &e.to_string()))?;
-        Ok((kit, ReaderView { name: "MD Flasher".into(), firmware: String::new(), voltage: "" }))
+        zerocart_core::krikzz::FlashKit::connect(t).map(MdKit::Krikzz).map_err(|e| msg::md_board_no_answer(l, &e.to_string()))
     }
 
     /// The commands of the Mega Drive system. Reading only: writing is refused until it is wired with its safeguards.
@@ -317,7 +371,7 @@ impl Worker {
         match cmd {
             Cmd::Detect { .. } => {
                 let r = self.md_detect(md);
-                let _ = tx.send(Event::Detected(r.map(|view| (ReaderView { name: "MD Flasher".into(), firmware: String::new(), voltage: "" }, view))));
+                let _ = tx.send(Event::Detected(r.map(|view| (md.kit.view(), view))));
             }
             Cmd::ReadRom => {
                 let r = self.md_read_rom(md, tx);
@@ -344,12 +398,12 @@ impl Worker {
                 let r = self.md_write_save(md, &path, tx);
                 let _ = tx.send(Event::Finished(r));
             }
-            Cmd::BatchFlash { path, .. } => match md.kit.read_geometry() {
-                Ok(Some(_)) => {
+            Cmd::BatchFlash { path, .. } => match md.kit.chip_answers() {
+                Ok(true) => {
                     let r = self.md_flash_rom(md, &path, false, tx);
                     let _ = tx.send(Event::BatchResult(r));
                 }
-                Ok(None) => {
+                Ok(false) => {
                     let _ = tx.send(Event::BatchSkipped(msg::batch_no_chip(self.lang())));
                 }
                 Err(e) => {
@@ -371,7 +425,7 @@ impl Worker {
         let ram = h.ram.ok_or_else(|| msg::md_no_save_declared(l))?;
         let file = std::fs::read(path).map_err(|e| e.to_string())?;
         let stream = zerocart_core::megadrive::save_file_to_stream(&file, ram.size()).ok_or_else(|| msg::save_size_mismatch(l, file.len(), ram.size()))?;
-        if !md.kit.ram_present().map_err(|e| e.to_string())? {
+        if !md.kit.p().ram_present().map_err(|e| e.to_string())? {
             return Err(msg::md_no_sram(l));
         }
         let progress = |label: &str, done: usize, total: usize| {
@@ -379,9 +433,9 @@ impl Worker {
         };
         // 1. keep the current save when it reads the same twice
         progress(msg::backing_up_old_save(l), 0, 3);
-        let a = md.kit.read_save_stream(ram.size()).map_err(|e| e.to_string())?;
+        let a = md.kit.p().read_save_stream(ram.size()).map_err(|e| e.to_string())?;
         progress(msg::backing_up_old_save(l), 1, 3);
-        let b = md.kit.read_save_stream(ram.size()).map_err(|e| e.to_string())?;
+        let b = md.kit.p().read_save_stream(ram.size()).map_err(|e| e.to_string())?;
         let note = if a == b {
             let dir = self.out_dir.join("backups");
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -394,8 +448,8 @@ impl Worker {
         };
         // 2. write, then read back in the same session
         progress(msg::writing_save(l), 2, 3);
-        md.kit.write_save_stream(&stream).map_err(|e| format!("{e}{note}"))?;
-        let back = md.kit.read_save_stream(ram.size()).map_err(|e| e.to_string())?;
+        md.kit.p().write_save_stream(&stream).map_err(|e| format!("{e}{note}"))?;
+        let back = md.kit.p().read_save_stream(ram.size()).map_err(|e| e.to_string())?;
         if zerocart_core::megadrive::stream_to_data(&back) != zerocart_core::megadrive::stream_to_data(&stream) {
             return Err(msg::save_readback_differs(l, &note));
         }
@@ -416,28 +470,44 @@ impl Worker {
         let Some(file_header) = file_header else {
             return Err(msg::md_not_a_rom(l));
         };
-        let geo = md
-            .kit
-            .read_geometry()
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| msg::chip_not_recognised_md(l))?;
-        if geo.command_set != 2 {
-            return Err(msg::md_only_amd(l));
-        }
-        if image.len() > geo.size_bytes {
-            return Err(msg::rom_exceeds_chip(l, &size_label(image.len()), &size_label(geo.size_bytes)));
-        }
-        // Above 4 MiB the chip is not always reachable: a standard cartridge is wired for 4 MiB only. Say so instead of
-        // failing half way (the test leaves the cartridge as it was).
-        if image.len() > UPPER_HALF {
-            let _ = tx.send(Event::Progress { label: msg::md_testing_upper(l), done: 0, total: 0, kib_s: 0.0 });
-            let ok = md.kit.upper_half_writable(&geo).map_err(|e| e.to_string())?;
-            md.upper = Some(ok);
-            if !ok {
-                return Err(msg::md_limited_4mb(l, &size_label(image.len())));
+        let (plan, extent) = match &mut md.kit {
+            MdKit::Krikzz(kit) => {
+                let geo = kit.read_geometry().map_err(|e| e.to_string())?.ok_or_else(|| msg::chip_not_recognised_md(l))?;
+                if geo.command_set != 2 {
+                    return Err(msg::md_only_amd(l));
+                }
+                if image.len() > geo.size_bytes {
+                    return Err(msg::rom_exceeds_chip(l, &size_label(image.len()), &size_label(geo.size_bytes)));
+                }
+                // Above 4 MiB the chip is not always reachable: a standard cartridge is wired for 4 MiB only. Say so
+                // instead of failing half way (the test leaves the cartridge as it was).
+                if image.len() > UPPER_HALF {
+                    let _ = tx.send(Event::Progress { label: msg::md_testing_upper(l), done: 0, total: 0, kib_s: 0.0 });
+                    let ok = kit.upper_half_writable(&geo).map_err(|e| e.to_string())?;
+                    md.upper = Some(ok);
+                    if !ok {
+                        return Err(msg::md_limited_4mb(l, &size_label(image.len())));
+                    }
+                }
+                let extent = geo.extent(image.len());
+                (FlashPlan::Sectors(geo), extent)
             }
-        }
-        let extent = geo.extent(image.len());
+            MdKit::Dumper(d) => {
+                let id = d.flash_id().map_err(|e| e.to_string())?;
+                let chip = zerocart_core::mddumper::Chip::lookup(id).ok_or_else(|| msg::md_chip_unknown(l, id))?;
+                if !chip.is_supported() {
+                    return Err(msg::md_chip_unsupported(l, chip.name));
+                }
+                if image.len() > zerocart_core::mddumper::FLAT_BYTES {
+                    return Err(msg::md_limited_4mb(l, &size_label(image.len())));
+                }
+                if image.len() > chip.flat_bytes() {
+                    return Err(msg::rom_exceeds_chip(l, &size_label(image.len()), &size_label(chip.flat_bytes())));
+                }
+                // The whole chip is erased, so all of it that can be reached is backed up and verified.
+                (FlashPlan::Chip(chip), chip.flat_bytes())
+            }
+        };
         let started = Instant::now();
 
         // 1. Back up what will be overwritten: two reads that must agree.
@@ -445,6 +515,7 @@ impl Worker {
         for pass in 0..if backup { 2usize } else { 0 } {
             let mut v = Vec::with_capacity(extent);
             md.kit
+                .p()
                 .dump_rom(extent, &mut v, &mut |done| {
                     let total = 2 * extent;
                     let done = pass * extent + done;
@@ -469,25 +540,43 @@ impl Worker {
             None
         };
 
-        // 2. Erase and program the sectors that differ. From here on it cannot be cancelled.
+        // 2. Erase and program. From here on it cannot be cancelled.
         let t1 = Instant::now();
-        let mut on_progress = |msg: &str, done: usize, total: usize| {
-            let bytes: usize = geo.sectors.iter().take(done).map(|s| s.1 as usize).sum();
-            let _ = tx.send(Event::Progress {
-                label: msg::writing_sectors(l, done, total, msg),
-                done: done as u64,
-                total: total as u64,
-                kib_s: bytes as f32 / 1024.0 / t1.elapsed().as_secs_f32().max(0.001),
-            });
+        let report = match (&mut md.kit, &plan) {
+            (MdKit::Krikzz(kit), FlashPlan::Sectors(geo)) => {
+                let mut on_progress = |msg: &str, done: usize, total: usize| {
+                    let bytes: usize = geo.sectors.iter().take(done).map(|s| s.1 as usize).sum();
+                    let _ = tx.send(Event::Progress {
+                        label: msg::writing_sectors(l, done, total, msg),
+                        done: done as u64,
+                        total: total as u64,
+                        kib_s: bytes as f32 / 1024.0 / t1.elapsed().as_secs_f32().max(0.001),
+                    });
+                };
+                let r = kit
+                    .flash_rom(geo, &image, &mut on_progress, &|| false)
+                    .map_err(|e| msg::old_rom_in(l, &e.to_string(), name.as_deref()))?;
+                Some(r)
+            }
+            (MdKit::Dumper(d), FlashPlan::Chip(chip)) => {
+                d.flash(*chip, &image, &mut |step| {
+                    let (label, done) = match step {
+                        FlashStep::Erasing => (msg::md_erasing_chip(l), 0),
+                        FlashStep::Writing(n) => (msg::md_programming(l), n),
+                    };
+                    let kib_s = done as f32 / 1024.0 / t1.elapsed().as_secs_f32().max(0.001);
+                    let _ = tx.send(Event::Progress { label, done: done as u64, total: image.len() as u64, kib_s });
+                })
+                .map_err(|e| msg::old_rom_in(l, &e.to_string(), name.as_deref()))?;
+                None
+            }
+            _ => unreachable!("the plan is made for the programmer in use"),
         };
-        let report = md
-            .kit
-            .flash_rom(&geo, &image, &mut on_progress, &|| false)
-            .map_err(|e| msg::old_rom_in(l, &e.to_string(), name.as_deref()))?;
 
         // 3. Read everything back.
         let mut after = Vec::with_capacity(extent);
         md.kit
+            .p()
             .dump_rom(extent, &mut after, &mut |done| {
                 let _ = tx.send(Event::Progress { label: msg::verifying(l), done: done as u64, total: extent as u64, kib_s: 0.0 });
                 true
@@ -496,13 +585,16 @@ impl Worker {
         let mut want = image.clone();
         want.resize(extent, 0xFF);
         if after == want {
-            return Ok(msg::md_written_ok(l, report.rewritten, report.unchanged, name.as_deref()));
+            return Ok(match report {
+                Some(r) => msg::md_written_ok(l, r.rewritten, r.unchanged, name.as_deref()),
+                None => msg::md_chip_written_ok(l, name.as_deref()),
+            });
         }
         // Say what differs: a second read tells a bad write (same bytes again) from a bad contact (other bytes).
         let first = after.iter().zip(&want).position(|(a, w)| a != w).unwrap_or(0);
         let count = after.iter().zip(&want).filter(|(a, w)| a != w).count();
         let mut again = Vec::with_capacity(extent);
-        md.kit.dump_rom(extent, &mut again, &mut |_| true).map_err(|e| e.to_string())?;
+        md.kit.p().dump_rom(extent, &mut again, &mut |_| true).map_err(|e| e.to_string())?;
         if again == want {
             return Ok(msg::written_reread_ok(l, first, count));
         }
@@ -514,7 +606,7 @@ impl Worker {
     /// flash cartridge, another system).
     fn md_detect(&self, md: &mut MdState) -> Result<Option<CartView>, String> {
         let l = self.lang();
-        let header = md.kit.read_header().map_err(|e| e.to_string())?;
+        let header = md.kit.p().read_header().map_err(|e| e.to_string())?;
         md.header = header.clone().filter(|h| h.is_valid());
         Ok(md.header.as_ref().map(|h| {
             let save = match h.ram {
@@ -548,7 +640,7 @@ impl Worker {
         let mut out = std::io::BufWriter::new(std::fs::File::create(&path).map_err(|e| e.to_string())?);
         let started = Instant::now();
         let label = msg::reading_rom(l, h.title());
-        let dump = md.kit.dump_rom(size, &mut out, &mut |done| {
+        let dump = md.kit.p().dump_rom(size, &mut out, &mut |done| {
             let kib_s = done as f32 / 1024.0 / started.elapsed().as_secs_f32().max(0.001);
             let _ = tx.send(Event::Progress { label: label.clone(), done: done as u64, total: size as u64, kib_s });
             !self.cancel.load(Ordering::SeqCst)
@@ -576,7 +668,7 @@ impl Worker {
         let h = md.header.clone().ok_or_else(|| msg::no_md_cartridge(l))?;
         let ram = h.ram.ok_or_else(|| msg::md_no_save_declared(l))?;
         let _ = tx.send(Event::Progress { label: msg::reading_save_progress(l), done: 0, total: ram.size() as u64, kib_s: 0.0 });
-        let stream = md.kit.read_save_stream(ram.size()).map_err(|e| e.to_string())?;
+        let stream = md.kit.p().read_save_stream(ram.size()).map_err(|e| e.to_string())?;
         std::fs::create_dir_all(&self.out_dir).map_err(|e| e.to_string())?;
         let title = if h.title().is_empty() { "megadrive".to_string() } else { sanitize(h.title()) };
         // The file keeps the bus's word stream (data on the odd bytes), as the reference client saves it.
@@ -589,8 +681,19 @@ impl Worker {
     /// Read-only identification of the flash chip (CFI query, identifiers, sectors).
     fn md_analyze(&self, md: &mut MdState) -> Result<Vec<String>, String> {
         let l = self.lang();
-        let mut lines = vec![msg::md_board(l)];
-        match md.kit.probe_flash().map_err(|e| e.to_string())? {
+        let mut lines = vec![msg::md_board(l, md.kit.name())];
+        let kit = match &mut md.kit {
+            MdKit::Krikzz(kit) => kit,
+            MdKit::Dumper(d) => {
+                let id = d.flash_id().map_err(|e| e.to_string())?;
+                match zerocart_core::mddumper::Chip::lookup(id) {
+                    Some(c) => lines.push(msg::md_chip_line(l, id, c.name, c.mib)),
+                    None => lines.push(msg::md_chip_unknown(l, id)),
+                }
+                return Ok(lines);
+            }
+        };
+        match kit.probe_flash().map_err(|e| e.to_string())? {
             None => {
                 lines.extend(msg::no_flash_answers(l));
             }
@@ -610,7 +713,7 @@ impl Worker {
                     None if f.size_bytes > 4 << 20 => lines.push(msg::upper_untested(l)),
                     None => {}
                 }
-                if let Some(g) = md.kit.read_geometry().map_err(|e| e.to_string())? {
+                if let Some(g) = kit.read_geometry().map_err(|e| e.to_string())? {
                     let mut runs: Vec<(u32, u32)> = Vec::new();
                     for &(_, size) in &g.sectors {
                         match runs.last_mut() {
@@ -626,16 +729,13 @@ impl Worker {
         Ok(lines)
     }
 
-    /// Opens the reader of `kind` and asks it who it is. The Krikzz programmer is only handshaken (nothing is read
+    /// Opens the reader of `kind` and asks it who it is. A Mega Drive programmer is only handshaken (nothing is read
     /// from a cartridge yet) and closed again.
     fn connect(&self, kind: zerocart_core::ReaderKind) -> Result<(Option<Dev>, ReaderView), String> {
         let l = self.lang();
         use zerocart_core::ReaderKind;
-        if kind == ReaderKind::KrikzzMd {
-            let port = zerocart_core::krikzz::find_ports().into_iter().next().ok_or_else(|| msg::not_found(l, "MD Flasher"))?;
-            let t = SerialTransport::open(&port, 9600).map_err(|e| format!("{port} : {e}"))?;
-            zerocart_core::krikzz::FlashKit::connect(t).map_err(|e| msg::md_board_no_answer(l, &e.to_string()))?;
-            return Ok((None, ReaderView { name: "MD Flasher".into(), firmware: String::new(), voltage: "" }));
+        if matches!(kind, ReaderKind::KrikzzMd | ReaderKind::MdDumper) {
+            return Ok((None, self.md_connect(kind)?.view()));
         }
         let mut d = Dev::open_kind(kind, l)?;
         let info = d.r().info(CartMode::Agb);

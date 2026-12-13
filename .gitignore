@@ -12,6 +12,8 @@
 *.sav
 *.md.rom
 *.bin
+# firmware sources shared privately by the MD Dumper's author
+Sega_Dumper*.c
 
 # editor / OS
 *~

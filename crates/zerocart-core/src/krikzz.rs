@@ -698,6 +698,24 @@ impl<T: Transport> FlashKit<T> {
     }
 }
 
+impl<T: Transport> megadrive::MdProgrammer for FlashKit<T> {
+    fn read_header(&mut self) -> Result<Option<MdHeader>> {
+        FlashKit::read_header(self)
+    }
+    fn dump_rom(&mut self, size: usize, out: &mut dyn std::io::Write, progress: &mut dyn FnMut(usize) -> bool) -> Result<MdDump> {
+        FlashKit::dump_rom(self, size, out, progress)
+    }
+    fn read_save_stream(&mut self, save_bytes: usize) -> Result<Vec<u8>> {
+        FlashKit::read_save_stream(self, save_bytes)
+    }
+    fn write_save_stream(&mut self, stream: &[u8]) -> Result<()> {
+        FlashKit::write_save_stream(self, stream)
+    }
+    fn ram_present(&mut self) -> Result<bool> {
+        FlashKit::ram_present(self)
+    }
+}
+
 /// The placeholder of the application's reader: see the module documentation.
 pub struct KrikzzMd;
 

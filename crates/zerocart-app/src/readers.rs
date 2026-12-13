@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Which readers are plugged in, from their USB ids only (nothing is opened or sent: a cheap check that can run
 //! every half second). The real handshake happens when the user confirms a reader.
-use zerocart_core::{chis, krikzz, CartKind, ReaderKind};
+use zerocart_core::{chis, krikzz, mddumper, CartKind, ReaderKind};
 use zerocart_ui::System;
 
 /// A reader found on the USB bus.
@@ -11,7 +11,7 @@ pub struct Detected {
     pub port: String,
 }
 
-pub const ALL: [ReaderKind; 3] = [ReaderKind::GbxCart, ReaderKind::Chisflash, ReaderKind::KrikzzMd];
+pub const ALL: [ReaderKind; 4] = [ReaderKind::GbxCart, ReaderKind::Chisflash, ReaderKind::KrikzzMd, ReaderKind::MdDumper];
 
 /// The readers of the USB bus, GBFlash / GBxCart RW first.
 pub fn scan() -> Vec<Detected> {
@@ -24,6 +24,9 @@ pub fn scan() -> Vec<Detected> {
     }
     for port in krikzz::find_ports() {
         out.push(Detected { kind: ReaderKind::KrikzzMd, port });
+    }
+    for port in mddumper::find_ports() {
+        out.push(Detected { kind: ReaderKind::MdDumper, port: format!("USB {port}") });
     }
     out
 }
@@ -47,6 +50,7 @@ pub fn usb_hint(kind: ReaderKind) -> &'static str {
         ReaderKind::GbxCart => "USB 1a86:7523",
         ReaderKind::Chisflash => "USB 0483:0721",
         ReaderKind::KrikzzMd => "USB 0403:6001",
+        ReaderKind::MdDumper => "USB 0483:5740",
         _ => "",
     }
 }
@@ -56,11 +60,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn game_boy_systems_take_the_two_gb_readers_and_the_mega_drive_the_krikzz() {
+    fn game_boy_systems_take_the_two_gb_readers_and_the_mega_drive_its_two_programmers() {
         for s in [System::Gb, System::Gbc, System::Gba] {
             assert_eq!(compatible(s), vec![ReaderKind::GbxCart, ReaderKind::Chisflash]);
         }
-        assert_eq!(compatible(System::MegaDrive), vec![ReaderKind::KrikzzMd]);
+        assert_eq!(compatible(System::MegaDrive), vec![ReaderKind::KrikzzMd, ReaderKind::MdDumper]);
     }
 
     #[test]

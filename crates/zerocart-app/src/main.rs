@@ -234,14 +234,15 @@ fn main() {
     if args.iter().any(|a| a == "--no-sound") {
         app.mute();
     }
-    // Test aid: `--reader gbx|chis|krikzz --system gb|gbc|gba|md` skips the start screens.
+    // Test aid: `--reader gbx|chis|krikzz|mddumper --system gb|gbc|gba|md` skips the start screens.
     if let (Some(r), Some(sy)) = (arg(&args, "--reader"), arg(&args, "--system")) {
         let kind = match r.as_str() {
             "gbx" | "gbflash" => zerocart_core::ReaderKind::GbxCart,
             "chis" | "chisflash" => zerocart_core::ReaderKind::Chisflash,
             "krikzz" | "md" => zerocart_core::ReaderKind::KrikzzMd,
+            "mddumper" => zerocart_core::ReaderKind::MdDumper,
             other => {
-                eprintln!("zerocart: unknown --reader '{other}' (gbx, chis, krikzz)");
+                eprintln!("zerocart: unknown --reader '{other}' (gbx, chis, krikzz, mddumper)");
                 std::process::exit(2);
             }
         };

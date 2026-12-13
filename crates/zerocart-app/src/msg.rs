@@ -320,8 +320,39 @@ pub fn md_no_save_declared(l: Lang) -> String {
         zh: "文件头未声明存档")
     .into()
 }
-pub fn md_board(l: Lang) -> String {
-    loc!(l, fr: "Carte : MD Flasher", en: "Board: MD Flasher", ja: "ボード：MD Flasher", zh: "开发板：MD Flasher").into()
+pub fn md_board(l: Lang, name: &str) -> String {
+    loc!(l, fr: format!("Carte : {name}"), en: format!("Board: {name}"), ja: format!("ボード：{name}"), zh: format!("开发板：{name}"))
+}
+pub fn md_chip_unknown(l: Lang, id: u16) -> String {
+    loc!(l,
+        fr: format!("puce flash non reconnue (ID {id:04X}) : rien n'est écrit"),
+        en: format!("flash chip not recognised (ID {id:04X}): nothing is written"),
+        ja: format!("不明なフラッシュチップ（ID {id:04X}）：何も書き込みません"),
+        zh: format!("无法识别的闪存芯片（ID {id:04X}）：未写入任何内容"))
+}
+pub fn md_chip_line(l: Lang, id: u16, name: &str, mib: usize) -> String {
+    loc!(l,
+        fr: format!("Puce {name} ({id:04X}), {mib} Mio"),
+        en: format!("Chip {name} ({id:04X}), {mib} MiB"),
+        ja: format!("チップ {name}（{id:04X}）、{mib} MiB"),
+        zh: format!("芯片 {name}（{id:04X}），{mib} MiB"))
+}
+pub fn md_chip_unsupported(l: Lang, name: &str) -> String {
+    loc!(l,
+        fr: format!("puce {name} : écriture pas encore gérée"),
+        en: format!("chip {name}: writing not handled yet"),
+        ja: format!("チップ {name}：書き込み未対応"),
+        zh: format!("芯片 {name}：尚不支持写入"))
+}
+pub fn md_erasing_chip(l: Lang) -> String {
+    loc!(l, fr: "Effacement de la puce...", en: "Erasing the chip...", ja: "チップを消去中...", zh: "正在擦除芯片...").into()
+}
+pub fn md_programming(l: Lang) -> String {
+    loc!(l, fr: "Écriture de la ROM...", en: "Writing the ROM...", ja: "ROMを書き込み中...", zh: "正在写入ROM...").into()
+}
+pub fn md_chip_written_ok(l: Lang, name: Option<&str>) -> String {
+    let head = loc!(l, fr: "ROM écrite et vérifiée", en: "ROM written and verified", ja: "ROMを書き込み、検証しました", zh: "ROM已写入并验证");
+    format!("{head} ; {}", old_rom_tail(l, name))
 }
 pub fn no_flash_answers(l: Lang) -> [String; 2] {
     [

@@ -1045,13 +1045,13 @@ mod tests {
         assert_eq!(a.reader_sel, 1, "the highlight goes to the reader that is plugged in");
         assert_eq!(rows[1].detail, "/dev/ttyTEST");
         assert_eq!(rows[0].detail, "USB 1a86:7523", "a reader that is not plugged in shows where to plug it");
-        // Mega Drive: only the Krikzz programmer
+        // Mega Drive: only the two Mega Drive programmers
         down(&mut a, Key::Esc);
         down(&mut a, Key::Right);
         down(&mut a, Key::Right);
         down(&mut a, Key::Right);
         down(&mut a, Key::Enter);
-        assert_eq!(a.rows().iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["MD Flasher"]);
+        assert_eq!(a.rows().iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["MD Flasher", "MD Dumper"]);
     }
 
     #[test]

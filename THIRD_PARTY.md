@@ -79,3 +79,8 @@ CardputerZero that does the same). ZeroSend's licence:
     DEALINGS IN THE SOFTWARE.
 
 ZeroSend and ZeroCart are independent of the LocalSend project, which does not endorse them.
+
+## MD_Dumper
+
+`crates/zerocart-core/src/mddumper.rs` (protocol and flash chip list) is ported from
+[MD_Dumper](https://github.com/X-death25/MD_Dumper) by X-death, GPL-3.0.

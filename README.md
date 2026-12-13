@@ -15,8 +15,10 @@ One reader at a time in the CardputerZero USB port; ZeroCart finds out which one
 | **GBFlash** (tested: v1.3, firmware L15) / GBxCart RW | Game Boy, Game Boy Color, Game Boy Advance | sets the voltage itself (5 V / 3.3 V). GBxCart RW should work through the same protocol but has not been tried. |
 | **Chisflash** (original firmware, USB 0483:0721; the Boost firmware is recognised and shown as "Chisflash Boost", but it is driven like the original one) | Game Boy, Game Boy Color, Game Boy Advance | cannot cut the power: saves are flagged "not verified". GBA ROM flashing with it (new in 1.0.2) was tried on one cartridge (Vampire Killer, 2 MiB, crossed data lines: 42 minutes). Use a cartridge you can afford to lose first. |
 | **MD Flasher** (Krikzz FlashKit MD, FTDI 0403:6001) | Mega Drive | |
+| **MD Dumper** (X-death, USB 0483:5740) | Mega Drive | **not yet tried on hardware**. Flashing erases the whole chip, known chips only, 4 MiB at most; no Master System / Game Gear. [Protocol](docs/mddumper-protocol.md). |
 
-The user must be allowed to open the serial port (group `dialout`, the default user is in it).
+The user must be allowed to open the serial port (group `dialout`, the default user is in it). The MD Dumper is not a serial
+port: the package installs a udev rule that gives the same group access to it (plug it in again after installing).
 
 ## What it does
 
@@ -105,6 +107,7 @@ A GBA cartridge that is not in the game database (a homebrew, for instance) has 
 - `zerocart-md --info | --header | --dump FILE | --save FILE | --identify | --flash FILE --backup OUT [--yes] [--word-by-word]`
 - `zerocart-share --list | --send TARGET FILE... | --text TARGET MESSAGE | --serve [--accept-all]` : ZeroSend (LocalSend) without the screen, to script it or test it (`--accept-all` skips the question: only on a network you trust)
   (MD Flasher; `--flash` is a dry run unless `--yes`).
+- `zerocart-md --dumper [--header] [--identify] [--dump FILE] [--save FILE]` (MD Dumper, reading only).
 
 ## Build
 

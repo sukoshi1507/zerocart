@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Mega Drive: support for X-death's **MD Dumper** (ROM and save dump, save write, flashing of known chips, serial flash
+  mode). Not yet tried on hardware.
+
 ## 1.2.6
 
 - Gh0st OS: closing the app (Esc held, SIGTERM) now takes its normal way out, in a few milliseconds.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `zerocart-md`: read-only test tool for the Krikzz FlashKit MD programmer (Mega Drive cartridges).
+//! `zerocart-md`: test tool for the Mega Drive programmers (Krikzz FlashKit MD, and MD Dumper with `--dumper`).
 //!
 //!   zerocart-md --info                     the port, its USB strings, the handshake with the programmer
 //!   zerocart-md --header                   the "SEGA" header of the inserted cartridge
@@ -11,6 +11,7 @@
 //!   zerocart-md --flash FILE --backup OUT  DESTRUCTIVE: write FILE to a flash cartridge; a dry run unless --yes
 //!                                          (the chip's write buffer is used when it has one; --word-by-word forces the slow way)
 //!   zerocart-md --sector-test OFFSET [--yes]  DIAGNOSTIC: erase, program and restore ONE sector, reading back at each step
+//!   zerocart-md --dumper [--header] [--identify] [--dump FILE [--size N]] [--save FILE]   MD Dumper (USB 0483:5740), reading only
 //!   common: --port /dev/ttyUSB0 (default: the first FTDI 0403:6001 found)
 //!
 //! Except with `--flash ... --yes`, it never erases, programs or writes data to a cartridge: the only bus writes are
@@ -20,7 +21,8 @@
 use std::io::Write;
 use std::path::Path;
 use zerocart_core::krikzz::{self, FlashKit};
-use zerocart_core::megadrive::{self, MdHeader};
+use zerocart_core::mddumper::{Chip, MdDumper, UsbFs};
+use zerocart_core::megadrive::{self, MdHeader, MdProgrammer};
 use zerocart_core::transport::SerialTransport;
 
 fn arg(args: &[String], name: &str) -> Option<String> {
@@ -80,7 +82,14 @@ fn run() -> Result<(), String> {
         println!("usage: zerocart-md --info | --header | --identify | --dump FILE [--size N] | --save FILE   [--port /dev/ttyUSB0]");
         println!("       zerocart-md --flash FILE --backup BACKUP.bin [--yes]   (a dry run unless --yes)");
         println!("nothing is erased or programmed without --flash ... --yes; --identify only sends the chip's query, identifier and reset commands.");
+        println!("       zerocart-md --dumper [--header] [--identify] [--dump FILE [--size N]] [--save FILE]   (MD Dumper, reading only)");
         return Ok(());
+    }
+    if args.iter().any(|a| a == "--dumper") {
+        if ram_check || write_save.is_some() || flash.is_some() || sector_test.is_some() {
+            return Err("with --dumper this tool only reads: write from the ZeroCart application".into());
+        }
+        return dumper_run(&args, identify, dump, save);
     }
     let ports = krikzz::find_ports();
     let port = match arg(&args, "--port") {
@@ -116,36 +125,7 @@ fn run() -> Result<(), String> {
     }
 
     if let Some(file) = dump {
-        if !h.is_valid() && arg(&args, "--size").is_none() {
-            return Err("no valid header: the ROM size is unknown, refusing to guess (give --size)".into());
-        }
-        let size = match arg(&args, "--size") {
-            Some(s) => {
-                let s = s.trim();
-                let n = match s.strip_prefix("0x") {
-                    Some(hex) => usize::from_str_radix(hex, 16),
-                    None => s.parse(),
-                };
-                n.map_err(|e| format!("--size: {e}"))?
-            }
-            None => h.rom_size().unwrap(),
-        };
-        if Path::new(&file).exists() {
-            return Err(format!("{file} already exists: refusing to overwrite"));
-        }
-        let mut out = std::io::BufWriter::new(std::fs::File::create(&file).map_err(|e| e.to_string())?);
-        let t0 = std::time::Instant::now();
-        let d = kit
-            .dump_rom(size, &mut out, &mut |done| {
-                eprint!("\r{} / {} KiB ({:.1} KiB/s)", done / 1024, size / 1024, done as f64 / 1024.0 / t0.elapsed().as_secs_f64().max(0.001));
-                true
-            })
-            .map_err(|e| format!("\ndump: {e}"))?;
-        eprintln!();
-        out.flush().map_err(|e| e.to_string())?;
-        println!("dumped {size} bytes to {file}");
-        println!("CRC32 {:08x}; Mega Drive checksum {:04X} {} the header's {:04X}", d.crc32, d.checksum16,
-            if d.checksum16 == h.checksum { "matches" } else { "does NOT match" }, h.checksum);
+        dump_to(&mut kit, &h, &file, arg(&args, "--size"))?;
     }
 
     if let Some(file) = save {
@@ -184,6 +164,68 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     println!("nothing was written to the cartridge (only the bank register and the programmer's settings).");
+    Ok(())
+}
+
+/// MD Dumper: header, chip ids, ROM and save reads.
+fn dumper_run(args: &[String], identify: bool, dump: Option<String>, save: Option<String>) -> Result<(), String> {
+    let port = zerocart_core::mddumper::find_ports().into_iter().next().ok_or("no MD Dumper found (USB 0483:5740): is it plugged in?")?;
+    println!("MD Dumper at USB {port}");
+    let mut d = UsbFs::open().and_then(MdDumper::connect).map_err(|e| e.to_string())?;
+    println!("firmware {}.{}", d.version.0, d.version.1);
+    let h = d.read_header().map_err(|e| format!("reading the header: {e}"))?.ok_or("short header")?;
+    show(&h);
+    if identify {
+        let id = d.flash_id().map_err(|e| format!("identify: {e}"))?;
+        match Chip::lookup(id) {
+            Some(c) => println!("flash: {id:04X}, {} ({} MiB){}", c.name, c.mib, if c.is_supported() { "" } else { ", writing not handled" }),
+            None => println!("flash: id {id:04X}, not in the chip list (a game cartridge gives ROM bytes here)"),
+        }
+    }
+    if let Some(file) = dump {
+        dump_to(&mut d, &h, &file, arg(args, "--size"))?;
+    }
+    if let Some(file) = save {
+        let ram = h.ram.ok_or("the header declares no save RAM: nothing to read")?;
+        if Path::new(&file).exists() {
+            return Err(format!("{file} already exists: refusing to overwrite"));
+        }
+        let stream = d.read_save_stream(ram.size()).map_err(|e| format!("save: {e}"))?;
+        std::fs::write(&file, &stream).map_err(|e| e.to_string())?;
+        println!("save RAM: {} bytes of data written to {file}", ram.size());
+    }
+    Ok(())
+}
+
+/// Dumps the ROM into a new file; `size` (decimal or 0x...) overrides the header's.
+fn dump_to(p: &mut dyn MdProgrammer, h: &MdHeader, file: &str, size: Option<String>) -> Result<(), String> {
+    let size = match size {
+        Some(s) => {
+            let s = s.trim();
+            let n = match s.strip_prefix("0x") {
+                Some(hex) => usize::from_str_radix(hex, 16),
+                None => s.parse(),
+            };
+            n.map_err(|e| format!("--size: {e}"))?
+        }
+        None => h.rom_size().filter(|_| h.is_valid()).ok_or("no valid header: the ROM size is unknown, refusing to guess (give --size)")?,
+    };
+    if Path::new(file).exists() {
+        return Err(format!("{file} already exists: refusing to overwrite"));
+    }
+    let mut out = std::io::BufWriter::new(std::fs::File::create(file).map_err(|e| e.to_string())?);
+    let t0 = std::time::Instant::now();
+    let d = p
+        .dump_rom(size, &mut out, &mut |done| {
+            eprint!("\r{} / {} KiB ({:.1} KiB/s)", done / 1024, size / 1024, done as f64 / 1024.0 / t0.elapsed().as_secs_f64().max(0.001));
+            true
+        })
+        .map_err(|e| format!("\ndump: {e}"))?;
+    eprintln!();
+    out.flush().map_err(|e| e.to_string())?;
+    println!("dumped {size} bytes to {file}");
+    println!("CRC32 {:08x}; Mega Drive checksum {:04X} {} the header's {:04X}", d.crc32, d.checksum16,
+        if d.checksum16 == h.checksum { "matches" } else { "does NOT match" }, h.checksum);
     Ok(())
 }
 
