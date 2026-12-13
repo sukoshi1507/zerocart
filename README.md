@@ -116,6 +116,11 @@ cargo test --release
 packaging/build-deb.sh        # needs the aarch64 Rust target and aarch64-linux-gnu-gcc; output in dist/
 ```
 
+## Help
+
+`H` (or `Fn`+`H`) opens the help: a small demo with music, in the four languages. `Z`/`C` change scene, `M` turns the
+sound off, `Esc` closes it.
+
 ## On a desktop Linux
 
 The same application runs in a window (Wayland or X11): the 320x170 screen enlarged by a whole number, and the

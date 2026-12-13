@@ -4,6 +4,7 @@
 
 use crate::app::App;
 use crate::gh0st;
+use crate::helpsound::HelpSound;
 use crate::input::{Key, Routed};
 use crate::worker::Event as WorkerEvent;
 use std::num::NonZeroU32;
@@ -70,6 +71,7 @@ struct Desktop {
     /// Keys given by `--press`, sent one at a time when the application is idle (the last one first).
     script: Vec<Key>,
     error: Option<String>,
+    music: HelpSound,
 }
 
 impl Desktop {
@@ -150,6 +152,7 @@ impl ApplicationHandler for Desktop {
         while let Ok(e) = self.events.try_recv() {
             self.app.on_event(e);
         }
+        self.music.follow(&self.app, false);
         if !self.fonts.serves(self.app.lang) {
             if let Ok(f) = Fonts::load(self.app.lang) {
                 self.fonts = f;
@@ -170,7 +173,7 @@ pub fn run(app: App, events: Receiver<WorkerEvent>, fonts: Fonts, script: Vec<Ke
     let event_loop = EventLoop::new().map_err(|e| format!("no display: {e}"))?;
     let context = softbuffer::Context::new(event_loop.owned_display_handle()).map_err(|e| e.to_string())?;
     let mut desktop =
-        Desktop { app, events, fonts, canvas: Canvas::new(SCREEN_W, SCREEN_H, 0), context, surface: None, script, error: None };
+        Desktop { app, events, fonts, canvas: Canvas::new(SCREEN_W, SCREEN_H, 0), context, surface: None, script, error: None, music: HelpSound::default() };
     event_loop.run_app(&mut desktop).map_err(|e| e.to_string())?;
     desktop.error.map_or(Ok(()), Err)
 }

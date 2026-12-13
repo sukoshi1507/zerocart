@@ -84,3 +84,8 @@ ZeroSend and ZeroCart are independent of the LocalSend project, which does not e
 
 `crates/zerocart-core/src/mddumper.rs` (protocol and flash chip list) is ported from
 [MD_Dumper](https://github.com/X-death25/MD_Dumper) by X-death, GPL-3.0.
+
+## zerostack-cardputer3d (MIT)
+
+The demo effects, timeline and music of the help screen come from
+https://github.com/sukoshi1507/zerostack-cardputer3d (tag v0.3.0), under the MIT licence.

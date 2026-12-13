@@ -1,10 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
 
 - Mega Drive: support for X-death's **MD Dumper** (ROM and save dump, save write, flashing of known chips, serial flash
-  mode). Not yet tried on hardware.
+  mode). Not yet tried on hardware. The Mega Drive tile of the start screen now counts its two readers.
 - ZeroCart also runs in a window on a desktop Linux (`packaging/install-desktop.sh`).
+- A help screen on `H` / `Fn`+`H`, as a demo with music like the rest of the ZeroStack; the French key legend of
+  the start screen is no longer cut off.
 
 ## 1.2.6
 

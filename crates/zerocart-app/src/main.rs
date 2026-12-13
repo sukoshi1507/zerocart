@@ -10,6 +10,7 @@ mod jingle;
 mod fb;
 #[cfg_attr(feature = "desktop", allow(dead_code))] // the window only uses its signals
 mod gh0st;
+mod helpsound;
 mod readers;
 mod input;
 mod msg;
@@ -109,6 +110,12 @@ fn demo_png(args: &[String], out: &str, lang: Lang, fonts: &Fonts) -> Result<(),
     });
     let mut canvas = Canvas::new(SCREEN_W, SCREEN_H, 0);
     let mut p = Painter { canvas: &mut canvas, fonts };
+    // `--help-at SECONDS`: the help demo at that instant
+    if let Some(t) = arg(args, "--help-at").and_then(|s| s.parse().ok()) {
+        zerocart_ui::demo::render(&mut p, lang, t);
+        return screenshot::write_png(std::path::Path::new(out), &canvas.to_rgba(), SCREEN_W as u32, SCREEN_H as u32)
+            .map_err(|e| e.to_string());
+    }
     // the start screens
     {
         use zerocart_ui::screens::{self, ReaderRow};
@@ -299,6 +306,7 @@ fn run_panel(
     let exit_when_done = args.iter().any(|a| a == "--exit-after-idle");
     let mut transfer_seen = false;
     let mut shell = gh0st::Shell::new(Instant::now());
+    let mut music = helpsound::HelpSound::default();
     while !app.want_quit && !gh0st::quit_requested() {
         let now = Instant::now();
         if shell.follow(now, &mut keypads, &mut router, Keypad::discover) == Some(gh0st::Change::Resume) {
@@ -310,7 +318,7 @@ fn run_panel(
             app.on_routed(input::Routed::Down(k));
         }
         transfer_seen |= app.progress.is_some();
-        shell.link.awake(app.busy() || app.progress.is_some());
+        shell.link.awake(app.busy() || app.progress.is_some() || app.help_time(now).is_some());
         if exit_when_done && transfer_seen && app.progress.is_none() && app.banner.is_some() {
             if let Some((m, e)) = &app.banner {
                 eprintln!("zerocart: {} {m}", if *e { "ERROR" } else { "OK" });
@@ -328,6 +336,7 @@ fn run_panel(
         while let Ok(e) = ev_rx.try_recv() {
             app.on_event(e);
         }
+        music.follow(&app, shell.behind);
         if !fonts.serves(app.lang) {
             // Simplified Chinese uses another face of the collection than the other three languages
             if let Ok(f) = Fonts::load(app.lang) {

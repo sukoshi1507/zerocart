@@ -26,7 +26,7 @@ pub fn render_splash(p: &mut Painter, lang: Lang, version: &str) {
 fn system_volts(lang: Lang, sys: System) -> &'static str {
     match sys {
         System::Gba => loc!(lang, fr: "3,3 V", en: "3.3 V", ja: "3.3 V", zh: "3.3 V"),
-        System::MegaDrive => "MD Flasher",
+        System::MegaDrive => loc!(lang, fr: "2 lecteurs", en: "2 readers", ja: "2機種対応", zh: "2种读卡器"),
         _ => "5 V",
     }
 }
@@ -36,6 +36,7 @@ pub fn render_system(p: &mut Painter, lang: Lang, selected: usize, banner: Optio
     p.canvas.fill_rect(0, 0, SCREEN_W, SCREEN_H, BACKGROUND);
     p.frame();
     p.bar("ZEROCART", loc!(lang, fr: "quelle cartouche ?", en: "which cartridge?", ja: "どのカート？", zh: "哪种卡带？"), None);
+    p.text_right(loc!(lang, fr: "H : aide", en: "H: help", ja: "H：ヘルプ", zh: "H：帮助"), 9, false, PRIMARY, 10, 8);
     let (tile_w, gap, top, tile_h) = (72, 6, 34, 96);
     let left = (SCREEN_W - (4 * tile_w + 3 * gap)) / 2;
     for (i, sys) in System::ALL.iter().enumerate() {
@@ -51,7 +52,6 @@ pub fn render_system(p: &mut Painter, lang: Lang, selected: usize, banner: Optio
     p.footer(
         &[
             ("Z C", loc::word::pick(lang)),
-            ("Enter", "ok"),
             ("I", loc!(lang, fr: "série", en: "batch", ja: "連続", zh: "连续")),
             ("S", loc!(lang, fr: "partager", en: "share", ja: "共有", zh: "分享")),
             ("L", loc!(lang, fr: "langue", en: "lang", ja: "言語", zh: "语言")),
@@ -155,7 +155,7 @@ mod tests {
             assert_eq!(system_volts(l, System::Gba), "3.3 V");
         }
         assert_eq!(system_volts(Lang::Fr, System::Gb), "5 V");
-        assert_eq!(system_volts(Lang::Fr, System::MegaDrive), "MD Flasher");
+        assert_eq!(system_volts(Lang::Fr, System::MegaDrive), "2 lecteurs");
     }
 
     #[test]

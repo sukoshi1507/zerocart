@@ -8,6 +8,7 @@
 pub mod loc;
 pub mod batch_screen;
 pub mod canvas;
+pub mod demo;
 pub mod font;
 pub mod icons;
 pub mod i18n;

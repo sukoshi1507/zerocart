@@ -45,7 +45,20 @@ pub enum Stage {
 const SPLASH_TIME: Duration = Duration::from_millis(1600);
 const SCAN_EVERY: Duration = Duration::from_millis(600);
 
+/// The help demo being shown: when it started, where in the show, and how many scene jumps since.
+struct Help {
+    since: Instant,
+    offset: f32,
+    jumps: u32,
+}
+
+/// About 25 pictures a second while the help demo runs.
+const HELP_FRAME_MS: u128 = 40;
+
 pub struct App {
+    help: Option<Help>,
+    help_frame: u128,
+    muted: bool,
     pub stage: Stage,
     pub system: System,
     system_sel: usize,
@@ -101,6 +114,7 @@ pub struct App {
 impl App {
     pub fn new(lang: Lang, tx: Sender<Cmd>, cancel: Arc<AtomicBool>, out_dir: PathBuf) -> Self {
         Self {
+            help: None, help_frame: 0, muted: false,
             stage: Stage::Splash, system: System::Gb, system_sel: 0, reader_sel: 0, reader_moved: false, detected: Vec::new(), connecting: false,
             splash_since: None, last_scan: None, scanner: Box::new(readers::scan),
             lang, lang_cell: None, tab: Tab::Info, action_sel: 0, reader: None, cart: None, scanning: false, progress: None,
@@ -114,7 +128,61 @@ impl App {
 
     /// Silences the jingles (`--no-sound`).
     pub fn mute(&mut self) {
+        self.muted = true;
         self.sound = Box::new(|_| {});
+    }
+
+    pub fn open_help(&mut self, offset: f32) {
+        self.help = Some(Help { since: Instant::now(), offset, jumps: 0 });
+        self.dirty = true;
+    }
+
+    /// Seconds into the help demo, when it is open.
+    pub fn help_time(&self, now: Instant) -> Option<f32> {
+        self.help.as_ref().map(|h| h.offset + now.saturating_duration_since(h.since).as_secs_f32())
+    }
+
+    /// Changes each time the user jumps to another scene: the music then restarts from there.
+    pub fn help_jumps(&self) -> u32 {
+        self.help.as_ref().map_or(0, |h| h.jumps)
+    }
+
+    pub fn help_muted(&self) -> bool {
+        self.muted
+    }
+
+    /// The help never covers a question, a transfer, the sharing screen (it has a text field) or the batch mode.
+    fn help_allowed(&self) -> bool {
+        matches!(self.stage, Stage::System | Stage::Readers | Stage::Main)
+            && matches!(self.flow, Flow::None)
+            && self.progress.is_none()
+    }
+
+    fn help_key(&mut self, key: Key) {
+        let now = Instant::now();
+        let Some(t) = self.help_time(now) else { return };
+        let dir = match key {
+            Key::Right | Key::Char('c' | 'C') => 1,
+            Key::Left | Key::Char('z' | 'Z') => -1,
+            Key::Esc | Key::Help | Key::Char('h' | 'H') => {
+                self.help = None;
+                return;
+            }
+            Key::Char('m' | 'M') => {
+                self.muted = !self.muted;
+                // turned on again, the music starts where the picture is
+                if let Some(h) = self.help.as_mut() {
+                    h.jumps += 1;
+                    (h.since, h.offset) = (now, t);
+                }
+                return;
+            }
+            _ => return,
+        };
+        if let Some(h) = self.help.as_mut() {
+            (h.since, h.offset) = (now, zerocart_ui::demo::TIMELINE.jump(t, dir));
+            h.jumps += 1;
+        }
     }
 
     /// Replaces the speaker (tests).
@@ -161,6 +229,13 @@ impl App {
 
     /// Called every loop turn: ends the splash, and refreshes the "plugged in" check while the readers are shown.
     pub fn tick(&mut self, now: Instant) {
+        if let Some(t) = self.help_time(now) {
+            let frame = (t * 1000.0) as u128 / HELP_FRAME_MS;
+            if frame != self.help_frame {
+                self.help_frame = frame;
+                self.dirty = true;
+            }
+        }
         if self.stage == Stage::Batch {
             // the demo effects move all the time: about 25 frames a second
             let since = *self.anim_since.get_or_insert(now);
@@ -435,6 +510,14 @@ impl App {
     pub fn on_routed(&mut self, r: Routed) {
         let Routed::Down(key) = r else { return };
         self.dirty = true;
+        if self.help.is_some() {
+            self.help_key(key);
+            return;
+        }
+        if matches!(key, Key::Help | Key::Char('h' | 'H')) && self.help_allowed() {
+            self.open_help(0.0);
+            return;
+        }
         if self.stage == Stage::Share {
             self.share_key(key); // the sharing screen has a text field: it decides itself what F, Z, X and C mean
             return;
@@ -705,6 +788,10 @@ impl App {
 
     /// Draws the current screen.
     pub fn render(&self, p: &mut zerocart_ui::widgets::Painter) {
+        if let Some(t) = self.help_time(Instant::now()) {
+            zerocart_ui::demo::render(p, self.lang, t);
+            return;
+        }
         use zerocart_ui::screens;
         let banner = self.banner.as_ref().map(|(m, e)| (m.as_str(), *e));
         match self.stage {
@@ -1700,5 +1787,25 @@ mod tests {
         assert_eq!(a.stage, Stage::Readers);
         assert!(a.banner.as_ref().is_some_and(|b| b.1 && b.0.contains(".gb")));
         assert!(matches!(rx.try_recv().unwrap(), Cmd::Disconnect));
+    }
+
+    #[test]
+    fn the_help_opens_on_h_jumps_between_scenes_and_esc_only_closes_it() {
+        let (mut a, _rx) = app();
+        down(&mut a, Key::Char('h'));
+        assert!(a.help_time(Instant::now()).is_some() && a.help_jumps() == 0);
+        down(&mut a, Key::Right);
+        assert_eq!(a.help_jumps(), 1);
+        assert!(a.help_time(Instant::now()).unwrap() >= zerocart_ui::demo::TIMELINE.starts()[1]);
+        down(&mut a, Key::Esc);
+        assert!(a.help_time(Instant::now()).is_none() && !a.want_quit);
+        assert!(a.stage == Stage::Main);
+        // Fn+H too, but never over a transfer
+        down(&mut a, Key::Help);
+        assert!(a.help_time(Instant::now()).is_some());
+        down(&mut a, Key::Help);
+        a.progress = Some(ProgressView { label: "x".into(), done: 0, total: 1, kib_s: 0.0 });
+        down(&mut a, Key::Char('h'));
+        assert!(a.help_time(Instant::now()).is_none());
     }
 }
