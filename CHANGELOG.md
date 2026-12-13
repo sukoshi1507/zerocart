@@ -2,6 +2,7 @@
 
 ## 1.3.1
 
+- Installed and validated on a CardputerZero (the MD Dumper excepted, not yet tried on hardware).
 - MD Dumper: the MX29L3211 flash chip can now be written (write algorithm 5), so every chip of the reference's list is
   handled. Not yet tried on hardware.
 
