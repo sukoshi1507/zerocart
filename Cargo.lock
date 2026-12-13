@@ -2370,7 +2370,7 @@ dependencies = [
 
 [[package]]
 name = "zerocart-app"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "libc",
  "png",
@@ -2386,7 +2386,7 @@ dependencies = [
 
 [[package]]
 name = "zerocart-core"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "crc32fast",
  "nusb",
@@ -2399,7 +2399,7 @@ dependencies = [
 
 [[package]]
 name = "zerocart-flashchips"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "serde_json",
  "zerocart-core",
@@ -2407,7 +2407,7 @@ dependencies = [
 
 [[package]]
 name = "zerocart-send"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "getrandom 0.2.17",
  "rcgen",
@@ -2420,7 +2420,7 @@ dependencies = [
 
 [[package]]
 name = "zerocart-ui"
-version = "1.3.0"
+version = "1.3.1"
 dependencies = [
  "ab_glyph",
  "memmap2",

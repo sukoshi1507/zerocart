@@ -12,7 +12,7 @@ use crate::krikzz::MdDump;
 use crate::megadrive::{self, Checksum16, MdHeader, MdProgrammer};
 use crate::{Error, Result};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const USB_VID: u16 = 0x0483;
 /// STMicroelectronics' generic id, shared by many STM32 boards: see [`find_ports_in`] and [`MdDumper::connect`].
@@ -33,6 +33,10 @@ const INFOS_ID: u8 = 0x18;
 /// "MAPPER_SSF2" in the reference: one byte written to a cartridge register (/TIME area). No answer.
 const WRITE_REGISTER: u8 = 0x20;
 const SEND_FLASH_ALGO: u8 = 0x65;
+/// Write algorithm 5: the host fills a page buffer of the board, then asks for it to be programmed.
+const CREATE_PAGE_BUFFER: u8 = 0x60;
+const WRITE_PAGE_BUFFER: u8 = 0x61;
+const FLASH_PAGE_BUFFER: u8 = 0x62;
 
 /// Sega's register that maps the save RAM over the ROM at 0x200000.
 const SRAM_REGISTER: u32 = 0xA130F1;
@@ -44,6 +48,11 @@ const SAVE_WINDOW: u32 = 0x200000;
 pub const FLAT_BYTES: usize = 0x400000;
 /// Data bytes of one programming packet (27 words).
 const PROGRAM_CHUNK: usize = 54;
+/// The page of the chips of write algorithm 5.
+const PAGE: usize = 256;
+const PAGE_ALGO: u8 = 5;
+/// A page takes a few milliseconds to program.
+const PAGE_TIMEOUT: Duration = Duration::from_secs(1);
 /// Bytes per USB transfer of the fast read (progress granularity).
 const STREAM_BLOCK: usize = 8192;
 /// Save bytes written by one packet: the firmware always writes exactly this many.
@@ -107,11 +116,6 @@ pub const CHIPS: &[Chip] = &[
 impl Chip {
     pub fn lookup(id: u16) -> Option<Chip> {
         CHIPS.iter().copied().find(|c| c.id == id)
-    }
-
-    /// Write algorithm 5 goes through other commands (a buffer filled by the host), not ported.
-    pub fn is_supported(&self) -> bool {
-        self.write_algo <= 4
     }
 
     /// The largest image that can be written: the chip, or what is reachable without a mapper.
@@ -335,9 +339,6 @@ impl<L: UsbLink> MdDumper<L> {
     /// DESTRUCTIVE. Erases the whole chip, checks that the start and the end of the image's area
     /// read blank, then programs the image. The caller reads it back.
     pub fn flash(&mut self, chip: Chip, image: &[u8], progress: &mut dyn FnMut(FlashStep)) -> Result<()> {
-        if !chip.is_supported() {
-            return Err(Error::NotSupported("this flash chip's write algorithm is not handled"));
-        }
         if image.is_empty() || !image.len().is_multiple_of(2) || image.len() > chip.flat_bytes() {
             return Err(Error::NotSupported("the image does not fit the chip"));
         }
@@ -353,6 +354,9 @@ impl<L: UsbLink> MdDumper<L> {
             }
         }
 
+        if chip.write_algo == PAGE_ALGO {
+            return self.program_pages(image, progress);
+        }
         let mut algo = packet(SEND_FLASH_ALGO, 0);
         algo[4] = chip.write_algo;
         self.drain()?;
@@ -369,6 +373,45 @@ impl<L: UsbLink> MdDumper<L> {
             }
         }
         self.drain()
+    }
+
+    /// Write algorithm 5: one page at a time through the board's buffer. A page of 0xFF is what the erase left.
+    fn program_pages(&mut self, image: &[u8], progress: &mut dyn FnMut(FlashStep)) -> Result<()> {
+        self.drain()?;
+        for (i, data) in image.chunks(PAGE).enumerate() {
+            if data.iter().any(|&b| b != 0xFF) {
+                let mut page = [0xFF; PAGE];
+                page[..data.len()].copy_from_slice(data);
+                self.program_page(i * PAGE, &page)?;
+            }
+            let done = i * PAGE + data.len();
+            if i % 64 == 63 || done == image.len() {
+                progress(FlashStep::Writing(done));
+            }
+        }
+        Ok(())
+    }
+
+    fn program_page(&mut self, at: usize, page: &[u8; PAGE]) -> Result<()> {
+        self.ask_flag(&packet(CREATE_PAGE_BUFFER, 0), 6, 0xAA, REPLY_TIMEOUT)?;
+        for (n, part) in page.chunks(32).enumerate() {
+            let mut p = packet(WRITE_PAGE_BUFFER, 0);
+            p[6] = n as u8;
+            p[32..].copy_from_slice(part);
+            self.ask_flag(&p, 6, 0xBB, REPLY_TIMEOUT)?;
+        }
+        self.ask_flag(&packet(FLASH_PAGE_BUFFER, at as u32), 6, 0xCC, REPLY_TIMEOUT)?;
+        // The board waits a fixed time and then sends one reset, which a chip still programming ignores: it would
+        // swallow the next page. Its last bytes are read back until they are there, with a reset after each miss.
+        let last = at + PAGE - 64;
+        let started = Instant::now();
+        while self.read(last as u32, 64)? != page[PAGE - 64..] {
+            if started.elapsed() > PAGE_TIMEOUT {
+                return Err(other("a page of the chip did not program"));
+            }
+            self.reset_chip()?;
+        }
+        Ok(())
     }
 
     /// `len` save bytes: one per word of the save window.
@@ -507,16 +550,24 @@ mod tests {
         pending: VecDeque<Packet>,
         /// `INFOS_ID` leaves the chip answering with its ids until a reset command.
         autoselect: bool,
+        /// The page buffer of write algorithm 5, and how many reads of the array still find the chip busy.
+        buffer: [u8; PAGE],
+        busy: u32,
+        /// After a page program the chip answers with its status until a reset command that reaches it idle.
+        status: bool,
         /// Byte address of the next packet of a fast read, which goes on until another command.
         stream: Option<usize>,
     }
 
     impl Sim {
         fn new(rom: Vec<u8>) -> Self {
-            Sim { rom, sram: Some(vec![0x5A; 8192]), id: [0x01, 0x7E], regs: Default::default(), algo: 0, pending: VecDeque::new(), autoselect: false, stream: None }
+            Sim { rom, sram: Some(vec![0x5A; 8192]), id: [0x01, 0x7E], regs: Default::default(), algo: 0, pending: VecDeque::new(), autoselect: false, buffer: [0; PAGE], busy: 0, status: false, stream: None }
         }
 
         fn rom_byte(&self, at: usize) -> u8 {
+            if self.status {
+                return if at % 2 == 1 { 0x80 } else { 0 };
+            }
             if self.autoselect {
                 return self.id[at % 2];
             }
@@ -580,7 +631,7 @@ mod tests {
                     r[6] = 0xAA;
                 }
                 ERASE_MD_FLASH => {
-                    assert_eq!(p[1], 3);
+                    assert!(matches!(p[1], 2 | 3));
                     self.rom.fill(0xFF);
                     self.autoselect = false;
                     r[0] = 0xFF;
@@ -593,6 +644,23 @@ mod tests {
                     self.regs.insert(word as u32, p[5]);
                     return Ok(());
                 }
+                CREATE_PAGE_BUFFER => {
+                    self.buffer = [0xFF; PAGE];
+                    r[6] = 0xAA;
+                }
+                WRITE_PAGE_BUFFER => {
+                    let at = 32 * p[6] as usize;
+                    self.buffer[at..at + 32].copy_from_slice(&p[32..]);
+                    r[6] = 0xBB;
+                }
+                FLASH_PAGE_BUFFER => {
+                    // a chip that was not reset takes no command: the page is lost
+                    if !self.status {
+                        self.rom[word * 2..word * 2 + PAGE].copy_from_slice(&self.buffer);
+                        (self.status, self.busy) = (true, 1);
+                    }
+                    r[6] = 0xCC;
+                }
                 SEND_FLASH_ALGO => {
                     self.algo = p[4];
                     r[6] = 0xDD;
@@ -602,6 +670,11 @@ mod tests {
                         // algorithm 2 sends the chip a reset command before anything else
                         assert_eq!(p[4], 0);
                         self.autoselect = false;
+                        if self.busy == 0 {
+                            self.status = false;
+                        } else {
+                            self.busy -= 1;
+                        }
                     } else {
                         assert_eq!(self.algo, 4);
                     }
@@ -697,12 +770,32 @@ mod tests {
     }
 
     #[test]
-    fn an_image_beyond_4_mib_or_an_unported_chip_touches_nothing() {
+    fn an_image_beyond_4_mib_touches_nothing() {
         let mut d = dumper(Sim::new(vec![0x11; 0x1000]));
         let big = Chip::lookup(0x017E).unwrap();
         assert!(d.flash(big, &vec![0; FLAT_BYTES + 2], &mut |_| {}).is_err());
-        assert!(d.flash(Chip::lookup(0xC2F9).unwrap(), &[0; 2], &mut |_| {}).is_err());
         assert!(d.link.rom.iter().all(|&b| b == 0x11));
+    }
+
+    #[test]
+    fn a_chip_of_write_algorithm_5_is_programmed_page_by_page() {
+        let mut sim = Sim::new(vec![0x11; 0x1000]);
+        sim.id = [0xC2, 0xF9];
+        let mut d = dumper(sim);
+        let chip = Chip::lookup(d.flash_id().unwrap()).unwrap();
+        assert_eq!(chip.name, "MX29L3211");
+        let mut image = pattern(3 * PAGE + 10);
+        image[PAGE..2 * PAGE].fill(0xFF);
+        let mut last = 0;
+        d.flash(chip, &image, &mut |s| {
+            if let FlashStep::Writing(n) = s {
+                last = n;
+            }
+        })
+        .unwrap();
+        assert_eq!(last, image.len());
+        assert!(d.link.rom[..image.len()] == image[..] && d.link.rom[image.len()..].iter().all(|&b| b == 0xFF));
+        assert_eq!(d.read(0, 64).unwrap(), image[..64]);
     }
 
     #[test]

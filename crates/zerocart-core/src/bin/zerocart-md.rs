@@ -178,7 +178,7 @@ fn dumper_run(args: &[String], identify: bool, dump: Option<String>, save: Optio
     if identify {
         let id = d.flash_id().map_err(|e| format!("identify: {e}"))?;
         match Chip::lookup(id) {
-            Some(c) => println!("flash: {id:04X}, {} ({} MiB){}", c.name, c.mib, if c.is_supported() { "" } else { ", writing not handled" }),
+            Some(c) => println!("flash: {id:04X}, {} ({} MiB)", c.name, c.mib),
             None => println!("flash: id {id:04X}, not in the chip list (a game cartridge gives ROM bytes here)"),
         }
     }

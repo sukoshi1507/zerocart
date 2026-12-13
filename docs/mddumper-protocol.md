@@ -34,7 +34,18 @@ that is sold (V1.0, 2023-08-04), shared privately by its author and **not includ
 | `0x20` | write a cartridge register (`/TIME`) | value at 5 | none |
 | `0x65` | select the write algorithm | algorithm at 4 (1 to 5) | byte 6 = `0xDD` |
 
-Algorithm 5 (MX29L3211) goes through other buffer commands (`0x60` to `0x62`), not used here.
+## Write algorithm 5 (MX29L3211)
+
+Programming goes through a 256-byte page buffer of the board instead of `0x14`:
+
+| Code | Name | Arguments | Answer |
+|---|---|---|---|
+| `0x60` | clear the page buffer (to `0xFF`) | | byte 6 = `0xAA` |
+| `0x61` | fill the page buffer | part number (0 to 7) at 6, 32 bytes at 32..63 | byte 6 = `0xBB` |
+| `0x62` | program the buffer | page address | byte 6 = `0xCC` |
+
+The board waits a fixed time and sends one reset, without polling the chip: ZeroCart reads the end of each page back,
+and resets again until it is there.
 
 ## Behaviour to know
 

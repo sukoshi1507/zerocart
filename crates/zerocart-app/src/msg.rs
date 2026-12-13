@@ -337,13 +337,6 @@ pub fn md_chip_line(l: Lang, id: u16, name: &str, mib: usize) -> String {
         ja: format!("チップ {name}（{id:04X}）、{mib} MiB"),
         zh: format!("芯片 {name}（{id:04X}），{mib} MiB"))
 }
-pub fn md_chip_unsupported(l: Lang, name: &str) -> String {
-    loc!(l,
-        fr: format!("puce {name} : écriture pas encore gérée"),
-        en: format!("chip {name}: writing not handled yet"),
-        ja: format!("チップ {name}：書き込み未対応"),
-        zh: format!("芯片 {name}：尚不支持写入"))
-}
 pub fn md_erasing_chip(l: Lang) -> String {
     loc!(l, fr: "Effacement de la puce...", en: "Erasing the chip...", ja: "チップを消去中...", zh: "正在擦除芯片...").into()
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1
+
+- MD Dumper: the MX29L3211 flash chip can now be written (write algorithm 5), so every chip of the reference's list is
+  handled. Not yet tried on hardware.
+
 ## 1.3.0
 
 - Mega Drive: support for X-death's **MD Dumper** (ROM and save dump, save write, flashing of known chips, serial flash

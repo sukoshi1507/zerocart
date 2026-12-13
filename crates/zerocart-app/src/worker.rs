@@ -495,9 +495,6 @@ impl Worker {
             MdKit::Dumper(d) => {
                 let id = d.flash_id().map_err(|e| e.to_string())?;
                 let chip = zerocart_core::mddumper::Chip::lookup(id).ok_or_else(|| msg::md_chip_unknown(l, id))?;
-                if !chip.is_supported() {
-                    return Err(msg::md_chip_unsupported(l, chip.name));
-                }
                 if image.len() > zerocart_core::mddumper::FLAT_BYTES {
                     return Err(msg::md_limited_4mb(l, &size_label(image.len())));
                 }
