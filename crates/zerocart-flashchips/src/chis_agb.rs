@@ -9,6 +9,7 @@
 //! single-write sequence is another one (cartridges with crossed data lines, `A9`/`56`) is programmed word by word
 //! with the profile's own sequence sent as raw writes (4 frames a word, about 4.5 ms: 75 minutes for 2 MiB). The result is always read back: if the first block is not programmed as asked, the transfer stops
 //! before anything else is written. The caller makes the backup of the chip beforehand.
+use crate::error::FlashError;
 use crate::agb::{chip_erase, AgbReport};
 use crate::detect::FlashBus;
 use crate::profile::Profile;
@@ -45,7 +46,7 @@ impl<T: Transport> FlashBus for AgbBus<'_, T> {
 const FIRMWARE_PROGRAM_SEQUENCE: [(u32, u16); 3] = [(0xAAA, 0xAA), (0x555, 0x55), (0xAAA, 0xA0)];
 
 /// Whether the reader's programming command suits this profile.
-pub fn can_program(p: &Profile) -> Result<(), String> {
+pub fn can_program(p: &Profile) -> Result<(), FlashError> {
     let seq = crate::program::programmer(p)?;
     if seq.cmds.get(..3) == Some(&FIRMWARE_PROGRAM_SEQUENCE[..]) {
         Ok(())
@@ -55,7 +56,7 @@ pub fn can_program(p: &Profile) -> Result<(), String> {
 }
 
 /// Reads `len` bytes of ROM from 0, reporting `progress(done)`.
-pub fn read_all<T: Transport>(r: &mut Chis<T>, len: usize, progress: &mut dyn FnMut(usize)) -> Result<Vec<u8>, String> {
+pub fn read_all<T: Transport>(r: &mut Chis<T>, len: usize, progress: &mut dyn FnMut(usize)) -> Result<Vec<u8>, FlashError> {
     let mut out = Vec::with_capacity(len);
     while out.len() < len {
         let n = CHUNK.min(len - out.len());
@@ -75,7 +76,7 @@ pub fn is_fast(p: &Profile) -> bool {
 /// erased). The pause between two raw frames (a USB round trip, about 1 ms) is longer than a word programming, so
 /// the chip is not polled: the read back catches anything that did not program. On an error the reader is
 /// resynchronised and the chip sent back to read mode.
-fn program<T: Transport>(r: &mut Chis<T>, p: &Profile, at: usize, data: &[u8]) -> Result<(), String> {
+fn program<T: Transport>(r: &mut Chis<T>, p: &Profile, at: usize, data: &[u8]) -> Result<(), FlashError> {
     let fail = |r: &mut Chis<T>, a: usize, e: String| {
         let _ = r.resync();
         let _ = AgbBus(r).write_cmds(&p.reset);
@@ -88,7 +89,7 @@ fn program<T: Transport>(r: &mut Chis<T>, p: &Profile, at: usize, data: &[u8]) -
             }
             let a = at + i * CHUNK;
             if let Err(e) = r.program_rom(a as u32, 0, chunk) {
-                return fail(r, a, e.to_string());
+                return Ok(fail(r, a, e.to_string())?);
             }
         }
         return Ok(());
@@ -102,7 +103,7 @@ fn program<T: Transport>(r: &mut Chis<T>, p: &Profile, at: usize, data: &[u8]) -
         let mut bus = AgbBus(r);
         let sent = bus.write_cmds(&seq[..3]).and_then(|_| bus.0.write_rom_words((a >> 1) as u32, w).map_err(|e| e.to_string()));
         if let Err(e) = sent {
-            return fail(r, a, e);
+            return Ok(fail(r, a, e)?);
         }
     }
     Ok(())
@@ -116,7 +117,7 @@ pub fn flash_rom<T: Transport>(
     p: &Profile,
     rom: &[u8],
     progress: &mut dyn FnMut(usize, usize, &str),
-) -> Result<AgbReport, String> {
+) -> Result<AgbReport, FlashError> {
     if rom.is_empty() || !rom.len().is_multiple_of(2) {
         return Err("a GBA ROM has an even, non-zero size".into());
     }
@@ -169,7 +170,6 @@ mod tests {
     use super::*;
     use std::collections::VecDeque;
     use zerocart_core::chis::{cmd, crc16, ACK};
-    use zerocart_core::Result;
 
     /// A Chisflash with an AMD flash GBA cartridge: parses frames, keeps a simple chip state machine (unlock,
     /// chip erase, "program" only clears bits like a real flash).
@@ -198,7 +198,7 @@ mod tests {
             match f[2] {
                 cmd::ROM_READ => {
                     let n = u16::from_le_bytes([body[4], body[5]]) as usize;
-                    assert!(addr % 2 == 0 && n % 2 == 0, "word reads only");
+                    assert!(addr.is_multiple_of(2) && n.is_multiple_of(2), "word reads only");
                     self.out.extend([0, 0]);
                     self.out.extend(self.rom[addr..addr + n].to_vec());
                 }
@@ -236,27 +236,20 @@ mod tests {
         }
     }
 
-    impl Transport for Sim {
-        fn write_all(&mut self, data: &[u8]) -> Result<()> {
+    impl Sim {
+        fn on_reset(&mut self) {
+            self.pending.clear();
+        }
+        /// What the host sends.
+        fn feed(&mut self, data: &[u8]) {
             self.pending.extend_from_slice(data);
             while self.pending.len() > 2 && u16::from_le_bytes([self.pending[0], self.pending[1]]) as usize == self.pending.len() {
                 let f = std::mem::take(&mut self.pending);
                 self.handle(f);
             }
-            Ok(())
         }
-        fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
-            let n = buf.len().min(self.out.len());
-            for b in buf.iter_mut().take(n) {
-                *b = self.out.pop_front().unwrap();
-            }
-            Ok(n)
-        }
-        fn set_timeout(&mut self, _: Duration) -> Result<()> { Ok(()) }
-        fn set_baud(&mut self, _: u32) -> Result<()> { Ok(()) }
-        fn clear_input(&mut self) -> Result<()> { self.out.clear(); Ok(()) }
-        fn reset_device(&mut self) -> Result<()> { self.pending.clear(); Ok(()) }
     }
+    zerocart_core::sim_transport!(Sim, reset: on_reset);
 
     fn profile() -> Profile {
         crate::profile::parse("fc_agb.txt", &std::fs::read_to_string(
@@ -315,7 +308,7 @@ mod tests {
         let mut r = Chis::new(sim).unwrap();
         let rom = vec![0x12u8; 0x20000];
         let err = flash_rom(&mut r, &profile(), &rom, &mut |_, _, _| {}).unwrap_err();
-        assert!(err.contains("first block"), "{err}");
+        assert!(err.to_string().contains("first block"), "{err}");
         assert_eq!(r.into_inner().program_calls, 16, "only the first 64 KiB pass was sent");
     }
 }

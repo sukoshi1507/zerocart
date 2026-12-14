@@ -58,7 +58,7 @@ pub enum SaveSource {
 /// `Err(None)` : unknown type and no choice; `Err(Some(st))` : a database type the readers cannot handle.
 pub fn resolve_agb(entry: Option<(u32, u64)>, user: Option<UserSave>) -> Result<(usize, SaveSource), Option<u32>> {
     match (entry, user) {
-        (Some((st, ss)), _) if matches!(st, 3 | 7 | 8) => Ok((ss as usize, SaveSource::Database)),
+        (Some((3 | 7 | 8, ss)), _) => Ok((ss as usize, SaveSource::Database)),
         (Some((st, _)), _) => Err(Some(st)),
         (None, Some(u)) => Ok((u.size(), SaveSource::User)),
         (None, None) => Err(None),

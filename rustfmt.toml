@@ -1,0 +1,2 @@
+# The code is laid out by hand (long lines, related things on one line): `cargo fmt` would rewrite most of it.
+disable_all_formatting = true

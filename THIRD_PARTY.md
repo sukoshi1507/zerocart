@@ -88,4 +88,9 @@ ZeroSend and ZeroCart are independent of the LocalSend project, which does not e
 ## zerostack-cardputer3d (MIT)
 
 The demo effects, timeline and music of the help screen come from
-https://github.com/sukoshi1507/zerostack-cardputer3d (tag v0.3.0), under the MIT licence.
+https://github.com/sukoshi1507/zerostack-cardputer3d (version 0.3.0, commit fc0c72d), under the MIT licence.
+
+## Gh0st OS shell link (MIT)
+
+`crates/zerocart-app/src/gh0st.rs` is the file the ZeroStack applications share to behave well under Gh0st OS. It keeps
+its `SPDX-License-Identifier: MIT` header and the MIT licence quoted under "ZeroTag" above.

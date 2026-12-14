@@ -8,4 +8,4 @@ description = "ZeroCart screens (320x170) drawn with a small software renderer"
 [dependencies]
 ab_glyph = "0.2"
 memmap2 = "0.9"
-zerostack-cardputer3d = { git = "https://github.com/sukoshi1507/zerostack-cardputer3d", tag = "v0.3.0" }
+zerostack-cardputer3d = { git = "https://github.com/sukoshi1507/zerostack-cardputer3d", rev = "fc0c72d3a9fea25af8796290022ae689b77675ac" }

@@ -79,7 +79,9 @@ depends on `fonts-noto-cjk`). Every text is written once per language, next to t
 
 Start **ZeroCart** from the APPLaunch menu: logo, then the system (four icons), then the reader (checked live over
 USB), then the tabs *Cartridge*, *Actions* and *Tools*. Put the ROMs (`.gb`, `.gbc`, `.gba`, `.bin`, `.md`, `.gen`) and
-saves (`.sav`) you want to write in `~/zerocart`; dumps are written there too.
+saves (`.sav`) you want to write in `~/zerocart`; dumps are written there too. File names made by ZeroCart are in
+English in every language of the screen: `Title (unverified).sav`, `backups/Title before flash.bin`. A file is never
+overwritten: a second dump of the same game is `Title (2).gb`.
 
 | Key | |
 |---|---|
@@ -105,8 +107,9 @@ A GBA cartridge that is not in the game database (a homebrew, for instance) has 
 - `zerocart-chis-flash --flash-rom --rom FILE --backup BACKUP.gb [--yes]` (Chisflash, Game Boy MBC5).
 - `zerocart-chis-gba-flash --rom FILE --backup BACKUP.gba [--yes]` (Chisflash, GBA: backup, erase, program, verify; a dry run without `--yes`).
 - `zerocart-md --info | --header | --dump FILE | --save FILE | --identify | --flash FILE --backup OUT [--yes] [--word-by-word]`
-- `zerocart-share --list | --send TARGET FILE... | --text TARGET MESSAGE | --serve [--accept-all]` : ZeroSend (LocalSend) without the screen, to script it or test it (`--accept-all` skips the question: only on a network you trust)
   (MD Flasher; `--flash` is a dry run unless `--yes`).
+- `zerocart-share --list | --send TARGET FILE... | --text TARGET MESSAGE | --serve [--accept-all]` : ZeroSend (LocalSend) without the screen, to script it or test it (`--accept-all` skips the question: only on a network you trust). Received files go to `~/zerocart` (`--downloads DIR` to change it).
+
 - `zerocart-md --dumper [--header] [--identify] [--dump FILE] [--save FILE]` (MD Dumper, reading only).
 
 ## Build
@@ -115,6 +118,13 @@ A GBA cartridge that is not in the game database (a homebrew, for instance) has 
 cargo test --release
 packaging/build-deb.sh        # needs the aarch64 Rust target and aarch64-linux-gnu-gcc; output in dist/
 ```
+
+The feature `demo` adds test aids to `zerocart-app` (`--help` lists them), among them drawing a screen to a file without
+a reader or a display: `cargo run -p zerocart-app --features demo -- --png screen.png --tab info`. The packaged binary is
+built without it.
+
+The code is laid out by hand, with long lines: `cargo fmt` is turned off (`rustfmt.toml`); `cargo clippy` must pass
+without a warning. `fuzz/` holds the fuzz targets of the two inputs that come from outside.
 
 ## Help
 

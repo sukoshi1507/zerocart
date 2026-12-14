@@ -27,7 +27,7 @@ fn system_volts(lang: Lang, sys: System) -> &'static str {
     match sys {
         System::Gba => loc!(lang, fr: "3,3 V", en: "3.3 V", ja: "3.3 V", zh: "3.3 V"),
         System::MegaDrive => loc!(lang, fr: "2 lecteurs", en: "2 readers", ja: "2機種対応", zh: "2种读卡器"),
-        _ => "5 V",
+        _ => loc!(lang, fr: "5 V", en: "5 V", ja: "5 V", zh: "5 V"),
     }
 }
 

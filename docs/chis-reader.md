@@ -129,7 +129,8 @@ n'a pas de tampon d'écriture dans sa CFI.
   l'utilisateur : il n'y a pas de « fente GBA » et « fente GB ») : R = lire en mode GBA, G = lire en mode Game Boy, sur la même
   cartouche. Cartouche absente ou du mauvais type : message clair (« Pas de cartouche GBA : une Game Boy ? (G) »).
   Lecteur sans coupure d'alimentation : sauvegarde lue ou écrite présentée comme AVERTISSEMENT, fichier lu suffixé
-  « (non vérifiée) ». `zerocart-app --png X --reader chis` montre l'affichage.
+  « (unverified) » (noms de fichiers en anglais). `zerocart-app --png X --reader chis` (version construite avec
+  `--features demo`) montre l'affichage.
 - Corrigé au passage : après une écriture, la cartouche était redétectée en mode Game Boy même pour une cartouche GBA ;
   c'est maintenant le mode de la cartouche écrite.
 - Pas encore essayé sur matériel : lecture/écriture de RAM GB et de SRAM GBA avec le Chisflash, dump GB par l'app.

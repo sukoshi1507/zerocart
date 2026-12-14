@@ -5,15 +5,10 @@
 //! - [`FlashKit`]: the wire protocol and the READ side (header, ROM dump, flash chip identification, save RAM
 //!   read) and the WRITE side (CFI geometry, sector erase, programming, verification). It is NOT wired into the
 //!   application yet.
-//! - [`KrikzzMd`]: the PLACEHOLDER of the application's reader (`CartReader`): every operation still answers
-//!   [`Error::Planned`] ("Mega Drive : bientôt") and nothing opens a port, so no behaviour depends on it.
 //!
 //! Written from the protocol and cartridge notes of https://github.com/jfryman/flashkit-md-dotnet (MIT, see
 //! THIRD_PARTY.md and docs/ROADMAP.md).
-use crate::device::{CartMode, DumpSums};
-use crate::mapper::DmgMapper;
 use crate::megadrive::{self, Checksum16, MdHeader};
-use crate::reader::{CartReader, ReaderInfo, ReaderKind};
 use crate::transport::{read_exact, Transport};
 use crate::{Error, Result};
 use std::time::Duration;
@@ -716,58 +711,6 @@ impl<T: Transport> megadrive::MdProgrammer for FlashKit<T> {
     }
 }
 
-/// The placeholder of the application's reader: see the module documentation.
-pub struct KrikzzMd;
-
-fn soon<T>() -> Result<T> {
-    Err(Error::Planned("Mega Drive"))
-}
-
-impl CartReader for KrikzzMd {
-    fn kind(&self) -> ReaderKind {
-        ReaderKind::KrikzzMd
-    }
-    fn info(&self, _mode: CartMode) -> ReaderInfo {
-        ReaderInfo { name: "Krikzz Mega Drive".into(), firmware: "bientôt".into(), voltage: "" }
-    }
-    fn read_header(&mut self, _mode: CartMode) -> Result<Vec<u8>> {
-        soon()
-    }
-    fn read_agb_rom(&mut self, _address: u32, _len: usize) -> Result<Vec<u8>> {
-        soon()
-    }
-    fn dump_dmg_rom(
-        &mut self,
-        _mapper: DmgMapper,
-        _size: usize,
-        _out: &mut dyn std::io::Write,
-        _progress: &mut dyn FnMut(usize) -> bool,
-    ) -> Result<DumpSums> {
-        soon()
-    }
-    fn read_dmg_ram(&mut self, _mapper: DmgMapper, _size: usize, _progress: &mut dyn FnMut(usize) -> bool) -> Result<Vec<u8>> {
-        soon()
-    }
-    fn write_dmg_ram(&mut self, _mapper: DmgMapper, _data: &[u8], _progress: &mut dyn FnMut(usize) -> bool) -> Result<()> {
-        soon()
-    }
-    fn read_agb_sram(&mut self, _address: u32, _len: usize) -> Result<Vec<u8>> {
-        soon()
-    }
-    fn write_agb_sram(&mut self, _data: &[u8], _progress: &mut dyn FnMut(usize) -> bool) -> Result<()> {
-        soon()
-    }
-    fn can_power_cycle(&self) -> bool {
-        false
-    }
-    fn power_cycle(&mut self, _off: Duration) -> Result<bool> {
-        soon()
-    }
-    fn close(&mut self) -> Result<()> {
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1012,23 +955,14 @@ mod tests {
         }
     }
 
-    impl Transport for Sim {
-        fn write_all(&mut self, data: &[u8]) -> Result<()> {
+    impl Sim {
+        /// What the host sends.
+        fn feed(&mut self, data: &[u8]) {
             self.rx.extend_from_slice(data);
             self.run();
-            Ok(())
         }
-        fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
-            let n = buf.len().min(self.out.len());
-            for b in buf.iter_mut().take(n) {
-                *b = self.out.pop_front().unwrap();
-            }
-            Ok(n)
-        }
-        fn set_timeout(&mut self, _: Duration) -> Result<()> { Ok(()) }
-        fn set_baud(&mut self, _: u32) -> Result<()> { Ok(()) }
-        fn clear_input(&mut self) -> Result<()> { self.out.clear(); Ok(()) }
     }
+    crate::sim_transport!(Sim);
 
     /// A 512 KiB ROM with a valid header and the checksum the header declares.
     fn game() -> Vec<u8> {
@@ -1536,25 +1470,5 @@ mod tests {
         let mut k = kit(game()); // flash = false: the chip ignores the commands
         assert_eq!(k.probe_flash().unwrap(), None);
         assert_eq!(k.into_inner().chip, Chip::Array);
-    }
-
-    #[test]
-    fn every_operation_says_soon_and_nothing_is_touched() {
-        let mut k = KrikzzMd;
-        let planned = |e: Error| matches!(e, Error::Planned("Mega Drive")) && e.to_string() == "Mega Drive : bientôt";
-        assert!(planned(k.read_header(CartMode::Dmg).unwrap_err()));
-        assert!(planned(k.read_header(CartMode::Agb).unwrap_err()));
-        assert!(planned(k.read_agb_rom(0, 2).unwrap_err()));
-        assert!(planned(k.dump_dmg_rom(DmgMapper::Mbc5, 0x8000, &mut Vec::new(), &mut |_| true).unwrap_err()));
-        assert!(planned(k.read_dmg_ram(DmgMapper::Mbc5, 0x2000, &mut |_| true).unwrap_err()));
-        assert!(planned(k.write_dmg_ram(DmgMapper::Mbc5, &[0], &mut |_| true).unwrap_err()));
-        assert!(planned(k.read_agb_sram(0, 2).unwrap_err()));
-        assert!(planned(k.write_agb_sram(&[0], &mut |_| true).unwrap_err()));
-        assert!(planned(k.power_cycle(Duration::from_millis(1)).unwrap_err()));
-        assert!(!k.can_power_cycle());
-        assert!(k.close().is_ok());
-        assert_eq!(k.kind(), ReaderKind::KrikzzMd);
-        assert!(k.kind().is_placeholder());
-        assert_eq!(k.info(CartMode::Dmg).firmware, "bientôt");
     }
 }

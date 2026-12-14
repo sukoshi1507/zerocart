@@ -32,7 +32,7 @@ impl Peers {
         }
         let info = info.cleaned(&ip.to_string()); // what a device calls itself is shown on our screen
         let port = info.port.unwrap_or(PORT);
-        let mut map = self.map.lock().unwrap();
+        let mut map = crate::lock(&self.map);
         let was_manual = map.get(&info.fingerprint).is_some_and(|e| e.1);
         let mut manual = manual || was_manual;
         map.retain(|k, (p, m)| {
@@ -48,13 +48,13 @@ impl Peers {
     }
 
     pub fn list(&self) -> Vec<Peer> {
-        let mut v: Vec<Peer> = self.map.lock().unwrap().values().map(|e| e.0.clone()).collect();
+        let mut v: Vec<Peer> = crate::lock(&self.map).values().map(|e| e.0.clone()).collect();
         v.sort_by_key(|a| (a.info.alias.to_lowercase(), a.ip));
         v
     }
 
     pub fn clear(&self) {
-        self.map.lock().unwrap().clear();
+        crate::lock(&self.map).clear();
     }
 }
 
@@ -129,7 +129,7 @@ pub fn scan_hosts(hosts: Vec<IpAddr>, port: u16, me: &DeviceInfo, id: &Identity,
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| loop {
-                let Some(ip) = queue.lock().unwrap().pop() else { return };
+                let Some(ip) = crate::lock(&queue).pop() else { return };
                 if TcpStream::connect_timeout(&SocketAddr::new(ip, port), Duration::from_millis(300)).is_err() {
                     continue;
                 }

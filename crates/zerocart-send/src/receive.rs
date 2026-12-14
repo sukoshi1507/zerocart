@@ -190,7 +190,7 @@ impl<U: Ui> Receiver<U> {
             }
         }
         {
-            let s = self.session.lock().unwrap();
+            let s = crate::lock(&self.session);
             if s.as_ref().is_some_and(|s| !s.ended && s.last_activity.elapsed() < self.session_idle) {
                 return Ok((409, None)); // busy with another transfer
             }
@@ -204,7 +204,7 @@ impl<U: Ui> Receiver<U> {
             tokens.insert(id.clone(), random_hex(16));
         }
         let session_id = random_hex(16);
-        *self.session.lock().unwrap() = Some(Session {
+        *crate::lock(&self.session) = Some(Session {
             id: session_id.clone(),
             ip,
             tokens: tokens.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
@@ -220,7 +220,7 @@ impl<U: Ui> Receiver<U> {
     fn upload<R: BufRead>(&self, req: &Request, body: &mut Body<'_, R>, ip: IpAddr) -> io::Result<(u16, Option<Value>)> {
         let q = |k: &str| req.query.get(k).map(String::as_str).unwrap_or("");
         let meta = {
-            let s = self.session.lock().unwrap();
+            let s = crate::lock(&self.session);
             let Some(session) = s.as_ref() else { return Ok((403, None)) };
             let valid = q("sessionId") == session.id && session.tokens.get(q("fileId")).is_some_and(|t| t == q("token")) && session.ip == ip;
             if !valid {
@@ -261,7 +261,7 @@ impl<U: Ui> Receiver<U> {
                     h.update(&buf[..n]);
                 }
                 self.ui.progress(&meta.file_name, received, meta.size);
-                if let Some(s) = self.session.lock().unwrap().as_mut() {
+                if let Some(s) = crate::lock(&self.session).as_mut() {
                     s.last_activity = Instant::now(); // a long file is not an abandoned one
                 }
             }
@@ -289,7 +289,7 @@ impl<U: Ui> Receiver<U> {
             }
         };
         {
-            let mut s = self.session.lock().unwrap();
+            let mut s = crate::lock(&self.session);
             if let Some(session) = s.as_mut() {
                 session.left.remove(&meta.id);
                 if session.left.is_empty() {
@@ -302,7 +302,7 @@ impl<U: Ui> Receiver<U> {
     }
 
     fn cancel(&self, req: &Request, ip: IpAddr) -> io::Result<(u16, Option<Value>)> {
-        let mut s = self.session.lock().unwrap();
+        let mut s = crate::lock(&self.session);
         if let Some(session) = s.as_mut() {
             if req.query.get("sessionId").is_some_and(|id| *id == session.id) && session.ip == ip {
                 session.ended = true;

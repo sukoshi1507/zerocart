@@ -64,7 +64,7 @@ fn run() -> Result<(), String> {
     let mut config = Config::new(
         &alias,
         arg(&args, "--state").map(PathBuf::from).unwrap_or_else(|| home.join(".config/zerocart/send")),
-        arg(&args, "--downloads").map(PathBuf::from).unwrap_or_else(|| home.join("Downloads")),
+        arg(&args, "--downloads").map(PathBuf::from).unwrap_or_else(|| home.join("zerocart")),
     );
     if let Some(b) = arg(&args, "--bind") {
         config.bind = b.parse::<SocketAddr>().map_err(|e| format!("--bind: {e}"))?;

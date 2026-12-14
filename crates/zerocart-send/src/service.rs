@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The whole of ZeroSend in one object: identity, HTTPS server, discovery, the list of devices and sending.
 use crate::discovery::{Discovery, Peers};
+use crate::error::SendError;
 use crate::identity::Identity;
 use crate::protocol::{DeviceInfo, FileMeta, PORT};
 use crate::receive::{Receiver, Ui};
@@ -104,12 +105,12 @@ impl Service {
     }
 
     /// Adds a device by address: `100.64.0.7`, `host` or `host:port` (for networks without multicast, such as a VPN).
-    pub fn add_manual(&self, text: &str) -> Result<Peer, String> {
+    pub fn add_manual(&self, text: &str) -> Result<Peer, SendError> {
         let text = text.trim();
         let addr = if text.contains(':') { text.to_socket_addrs() } else { (text, PORT).to_socket_addrs() }
-            .map_err(|_| format!("adresse invalide : {text}"))?
+            .map_err(|_| SendError::InvalidAddress(text.to_string()))?
             .find(|a| a.is_ipv4())
-            .ok_or_else(|| format!("adresse introuvable : {text}"))?;
+            .ok_or_else(|| SendError::AddressNotFound(text.to_string()))?;
         for https in [true, false] {
             let mut info = DeviceInfo::this_device(&addr.ip().to_string(), "", true);
             info.port = Some(addr.port());
@@ -117,13 +118,13 @@ impl Service {
             let probe = Peer { info, ip: addr.ip(), verify: false };
             if let Ok(theirs) = register(&self.identity, &self.me, &probe) {
                 let info = DeviceInfo { port: Some(addr.port()), protocol: probe.info.protocol.clone(), ..theirs };
-                return self.peers.add(info, addr.ip(), true).ok_or_else(|| "c'est cet appareil".to_string());
+                return self.peers.add(info, addr.ip(), true).ok_or(SendError::ThisDevice);
             }
         }
-        Err(format!("{addr} ne répond pas (LocalSend est-il ouvert ?)"))
+        Err(SendError::Unreachable(addr.to_string()))
     }
 
-    pub fn send(&self, peer: &Peer, files: Vec<Outgoing>, progress: &mut dyn FnMut(SendEvent), cancel: &Cancel) -> Result<Outcome, String> {
+    pub fn send(&self, peer: &Peer, files: Vec<Outgoing>, progress: &mut dyn FnMut(SendEvent), cancel: &Cancel) -> Result<Outcome, SendError> {
         send(&self.identity, &self.me, peer, files, progress, cancel)
     }
 
@@ -224,7 +225,7 @@ mod tests {
         assert_eq!(a.alias(), "ZeroCart c");
         assert!(a.add_manual("not an address at all").is_err());
         let err = a.add_manual("127.0.0.1:1").unwrap_err();
-        assert!(err.contains("ne répond pas"), "{err}");
+        assert_eq!(err, SendError::Unreachable("127.0.0.1:1".into()));
         a.stop();
         let ui = Arc::new(Accepting(Mutex::new(vec![])));
         let mut config = Config::new("ZeroCart c", dir.join("state"), dir.join("downloads"));

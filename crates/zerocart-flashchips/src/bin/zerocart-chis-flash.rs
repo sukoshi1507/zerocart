@@ -103,7 +103,7 @@ fn backup_and_check(s: &mut Setup) -> Result<(), String> {
     println!("reading the whole cartridge twice for the backup...");
     let t0 = std::time::Instant::now();
     let size = s.rom.len();
-    let current = read_until_stable(|| read_cart(&mut s.r, size, &mut |_| true))?;
+    let current = read_until_stable::<String>(|| Ok(read_cart(&mut s.r, size, &mut |_| true)?))?;
     println!("  done in {:.0} s", t0.elapsed().as_secs_f32());
     std::fs::write(&s.backup, &current).map_err(|e| e.to_string())?;
     println!("backup written: {} (CRC32 {:08x})", s.backup, zerocart_core::db::crc32(&current));

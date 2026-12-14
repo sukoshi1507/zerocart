@@ -1,5 +1,6 @@
 //! GBA flash cartridges: whole-chip erase and programming through the reader's firmware. Supported so far: the
 //! AMD command set with single (unbuffered) writes, which is what the generic profiles use.
+use crate::error::FlashError;
 use crate::detect::FlashBus;
 use crate::profile::Profile;
 use crate::program::{erase_plan_for, programmer, runs};
@@ -8,7 +9,7 @@ use std::time::Duration;
 
 /// Erases the whole chip with the profile's `chip_erase` list and waits until it reads back as erased.
 /// `poll` is the delay between status reads, `max_polls` the limit, `cmd_delay` the pause after each command.
-pub fn chip_erase(bus: &mut dyn FlashBus, p: &Profile, cmd_delay: Duration, poll: Duration, max_polls: u32) -> Result<(), String> {
+pub fn chip_erase(bus: &mut dyn FlashBus, p: &Profile, cmd_delay: Duration, poll: Duration, max_polls: u32) -> Result<(), FlashError> {
     let plan = erase_plan_for(p, "chip_erase", 0)?;
     bus.write_cmds(&p.reset)?;
     for step in plan {
@@ -29,18 +30,18 @@ pub fn chip_erase(bus: &mut dyn FlashBus, p: &Profile, cmd_delay: Duration, poll
                 }
                 polls += 1;
                 if polls >= max_polls {
-                    return Err(format!("chip erase timed out (last status {:02X}{:02X})", r[1], r[0]));
+                    return Err(format!("chip erase timed out (last status {:02X}{:02X})", r[1], r[0]).into());
                 }
                 std::thread::sleep(poll);
             }
         }
     }
-    bus.write_cmds(&p.reset)
+    Ok(bus.write_cmds(&p.reset)?)
 }
 
 /// Checks that the chip answers `p`'s identifier command (the identifier read differs from the plain read), and,
 /// when the profile lists flash IDs, that one of them matches. Returns the identifier bytes.
-pub fn verify_profile(bus: &mut dyn FlashBus, p: &Profile) -> Result<Vec<u8>, String> {
+pub fn verify_profile(bus: &mut dyn FlashBus, p: &Profile) -> Result<Vec<u8>, FlashError> {
     if p.read_identifier.is_empty() {
         return Err("profile has no identifier command".into());
     }
@@ -55,7 +56,7 @@ pub fn verify_profile(bus: &mut dyn FlashBus, p: &Profile) -> Result<Vec<u8>, St
         return Err("the chip does not answer this profile's identifier command".into());
     }
     if !p.flash_ids.is_empty() && !p.flash_ids.iter().any(|e| id.starts_with(e)) {
-        return Err(format!("the chip answered {:02X?}, which this profile does not list", &id[..8.min(id.len())]));
+        return Err(format!("the chip answered {:02X?}, which this profile does not list", &id[..8.min(id.len())]).into());
     }
     Ok(id[..8.min(id.len())].to_vec())
 }
@@ -68,7 +69,7 @@ pub fn choose_profile(
     profiles: &[Profile],
     matches: &[usize],
     answered: &[crate::profile::Cmds],
-) -> Result<usize, String> {
+) -> Result<usize, FlashError> {
     if let [one] = matches {
         return Ok(*one);
     }
@@ -90,7 +91,7 @@ pub fn choose_profile(
             return Ok(i);
         }
     }
-    Err("no GBA flash profile fits this chip".into())
+    Err(FlashError::UnknownProfile)
 }
 
 pub struct Prepared {
@@ -98,7 +99,7 @@ pub struct Prepared {
 }
 
 /// Selects 3.3 V, verifies the chip against `p` and loads the programming parameters into the reader.
-pub fn prepare<T: Transport>(dev: &mut GbxCart<T>, p: &Profile) -> Result<Prepared, String> {
+pub fn prepare<T: Transport>(dev: &mut GbxCart<T>, p: &Profile) -> Result<Prepared, FlashError> {
     if p.kind != "AGB" || p.command_set.as_deref() != Some("AMD") || p.raw["commands"].get("single_write").is_none() {
         return Err("only GBA / AMD / single-write profiles are supported so far".into());
     }
@@ -111,7 +112,7 @@ pub fn prepare<T: Transport>(dev: &mut GbxCart<T>, p: &Profile) -> Result<Prepar
     Ok(Prepared { id })
 }
 
-fn read_all<T: Transport>(dev: &mut GbxCart<T>, len: usize, progress: &mut dyn FnMut(usize)) -> Result<Vec<u8>, String> {
+fn read_all<T: Transport>(dev: &mut GbxCart<T>, len: usize, progress: &mut dyn FnMut(usize)) -> Result<Vec<u8>, FlashError> {
     let mut out = Vec::with_capacity(len);
     while out.len() < len {
         let n = 0x4000.min(len - out.len());
@@ -135,7 +136,7 @@ pub fn flash_rom<T: Transport>(
     p: &Profile,
     rom: &[u8],
     progress: &mut dyn FnMut(usize, usize, &str),
-) -> Result<AgbReport, String> {
+) -> Result<AgbReport, FlashError> {
     prepare(dev, p)?;
     let total = rom.len();
     let mut repaired = 0;
@@ -229,7 +230,7 @@ mod tests {
     #[test]
     fn a_chip_that_never_finishes_erasing_times_out() {
         let mut chip = Chip { writes: vec![], busy: u32::MAX, in_id: false };
-        assert!(chip_erase(&mut chip, &profile(), Duration::ZERO, Duration::ZERO, 4).unwrap_err().contains("timed out"));
+        assert!(chip_erase(&mut chip, &profile(), Duration::ZERO, Duration::ZERO, 4).unwrap_err().to_string().contains("timed out"));
     }
 
     #[test]
@@ -273,6 +274,6 @@ mod tests {
         let mut p = profile();
         p.flash_ids = vec![vec![0xC1, 0x00, 0x7D, 0x22]];
         let mut chip = Chip { writes: vec![], busy: 0, in_id: false };
-        assert!(verify_profile(&mut chip, &p).unwrap_err().contains("does not list"));
+        assert!(verify_profile(&mut chip, &p).unwrap_err().to_string().contains("does not list"));
     }
 }

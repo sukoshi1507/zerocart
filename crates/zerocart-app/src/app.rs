@@ -103,6 +103,10 @@ pub struct App {
     analysis: Option<Vec<String>>,
     analysis_scroll: usize,
     analysing: bool,
+    /// Commands sent to the worker that it has not finished yet.
+    pending: u32,
+    /// The worker thread is gone: nothing more can be done with a cartridge.
+    lost: bool,
     /// The serial flash mode, alive while its screen is open; `batch_next`: the reader being chosen is for it.
     batch: Option<Batch>,
     batch_next: bool,
@@ -120,7 +124,7 @@ impl App {
             lang, lang_cell: None, tab: Tab::Info, action_sel: 0, reader: None, cart: None, scanning: false, progress: None,
             banner: None, want_quit: false, dirty: true, tx, cancel, out_dir: out_dir.clone(), flow: Flow::None,
             picker_items: Vec::new(), confirm_lines: Vec::new(), raster_since: None, raster_frame: 0, flow_gba: false, flow_md: false, user_save: None,
-            analysis: None, analysis_scroll: 0, analysing: false,
+            analysis: None, analysis_scroll: 0, analysing: false, pending: 0, lost: false,
             share: None, share_starter: crate::share::default_starter(out_dir.clone()),
             batch: None, batch_next: false, sound: Box::new(crate::jingle::play), anim_since: None, anim_ms: 0,
         }
@@ -200,6 +204,7 @@ impl App {
 
     /// Skips the start screens: the reader is connected and the cartridge of `system` read, as when the user has
     /// chosen them (used by the `--reader` / `--system` options).
+    #[cfg(any(test, feature = "demo"))]
     pub fn start_with(&mut self, kind: ReaderKind, system: System) {
         self.system = system;
         self.system_sel = System::ALL.iter().position(|&s| s == system).unwrap_or(0);
@@ -223,7 +228,7 @@ impl App {
     fn connect(&mut self, kind: ReaderKind) {
         self.connecting = true;
         self.banner = None;
-        let _ = self.tx.send(Cmd::Connect(kind));
+        self.send_cmd(Cmd::Connect(kind));
         self.dirty = true;
     }
 
@@ -315,7 +320,7 @@ impl App {
     fn back(&mut self) {
         match self.stage {
             Stage::Main => {
-                let _ = self.tx.send(Cmd::Disconnect);
+                self.send_cmd(Cmd::Disconnect);
                 self.reader = None;
                 self.cart = None;
                 self.analysis = None;
@@ -327,7 +332,7 @@ impl App {
                 self.reader_sel = self.first_plugged();
             }
             Stage::Batch => {
-                let _ = self.tx.send(Cmd::Disconnect);
+                self.send_cmd(Cmd::Disconnect);
                 self.reader = None;
                 self.batch = None;
                 self.batch_next = false;
@@ -429,7 +434,7 @@ impl App {
                     ));
                 }
             }
-            _ => self.dirty = false,
+            _ => {}
         }
     }
 
@@ -445,6 +450,19 @@ impl App {
         self.banner = None;
     }
 
+    /// There is nothing to write in the ZeroCart folder.
+    fn no_files_banner(&self, exts: &[&str]) -> (String, bool) {
+        let (ext, dir) = (exts.iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join(" / "), self.out_dir.display());
+        (
+            loc!(self.lang,
+                fr: format!("Aucun fichier {ext} dans {dir}"),
+                en: format!("No {ext} file in {dir}"),
+                ja: format!("{dir} に {ext} ファイルがありません"),
+                zh: format!("{dir} 中没有 {ext} 文件")),
+            true,
+        )
+    }
+
     /// The reader is connected for the serial mode: the ROM to write is chosen first.
     fn enter_batch(&mut self) {
         let md = self.system == System::MegaDrive;
@@ -455,17 +473,9 @@ impl App {
         };
         let files = list_files(&self.out_dir, exts);
         if files.is_empty() {
-            let (ext, dir) = (exts.iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join(" / "), self.out_dir.display());
-            self.banner = Some((
-                loc!(self.lang,
-                    fr: format!("Aucun fichier {ext} dans {dir}"),
-                    en: format!("No {ext} file in {dir}"),
-                    ja: format!("{dir} に {ext} ファイルがありません"),
-                    zh: format!("{dir} 中没有 {ext} 文件")),
-                true,
-            ));
+            self.banner = Some(self.no_files_banner(exts));
             self.batch_next = false;
-            let _ = self.tx.send(Cmd::Disconnect);
+            self.send_cmd(Cmd::Disconnect);
             return;
         }
         self.batch = Some(Batch::new(self.dmg(), files));
@@ -480,7 +490,7 @@ impl App {
         for o in out {
             match o {
                 Out::Send(cmd) => {
-                    let _ = self.tx.send(cmd);
+                    self.send_cmd(cmd);
                 }
                 Out::Play(j) => (self.sound)(j),
             }
@@ -488,9 +498,36 @@ impl App {
         }
     }
 
-    /// A command is running in the worker: scripted keys wait.
+    /// A command is running in the worker (a detection, an analysis, a transfer, a write...): scripted keys wait and
+    /// the system shell is told that the application works.
     pub fn busy(&self) -> bool {
-        self.scanning || self.connecting
+        self.pending > 0
+    }
+
+    fn send_cmd(&mut self, cmd: Cmd) {
+        self.pending += 1;
+        // a worker that is gone is noticed by the main loop, which reads its events
+        let _ = self.tx.send(cmd);
+    }
+
+    /// The worker thread ended: say so instead of showing a screen that will never answer again.
+    pub fn worker_lost(&mut self) {
+        if std::mem::replace(&mut self.lost, true) {
+            return;
+        }
+        self.pending = 0;
+        self.scanning = false;
+        self.connecting = false;
+        self.analysing = false;
+        self.progress = None;
+        self.flow = Flow::None;
+        self.share = None;
+        self.batch = None;
+        self.batch_next = false;
+        self.help = None;
+        self.stage = Stage::System;
+        self.banner = Some((crate::msg::worker_lost(self.lang), true));
+        self.dirty = true;
     }
 
 
@@ -499,7 +536,7 @@ impl App {
         self.cart = None;
         self.user_save = None;
         self.banner = None;
-        let _ = self.tx.send(Cmd::Detect { dmg });
+        self.send_cmd(Cmd::Detect { dmg });
         self.dirty = true;
     }
 
@@ -551,7 +588,7 @@ impl App {
                 let max = self.analysis.as_ref().map_or(0, |a| a.len().saturating_sub(zerocart_ui::ANALYSIS_ROWS));
                 self.analysis_scroll = (self.analysis_scroll + 1).min(max);
             }
-            _ => self.dirty = false,
+            _ => {}
         }
     }
 
@@ -563,7 +600,7 @@ impl App {
         self.analysing = true;
         self.analysis = None;
         self.analysis_scroll = 0;
-        let _ = self.tx.send(Cmd::Analyze);
+        self.send_cmd(Cmd::Analyze);
     }
 
     fn run_action(&mut self) {
@@ -601,16 +638,7 @@ impl App {
             self.flow_md = md && action == Action::FlashRom; // a save has the same confirmation on every system
             let files = list_files(&self.out_dir, exts);
             if files.is_empty() {
-                let (ext, dir) = (exts.iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join(" / "), self.out_dir.display());
-                self.banner = Some((
-                    loc!(lang,
-                        fr: format!("Aucun fichier {ext} dans {dir}"),
-                        en: format!("No {ext} file in {dir}"),
-                        ja: format!("{dir} に {ext} ファイルがありません"),
-                        zh: format!("{dir} 中没有 {ext} 文件"))
-                    ,
-                    true,
-                ));
+                self.banner = Some(self.no_files_banner(exts));
                 return;
             }
             self.picker_items = files.iter().map(|f| describe(f)).collect();
@@ -618,7 +646,7 @@ impl App {
             return;
         }
         self.progress = Some(ProgressView { label: action.label(self.lang).into(), done: 0, total: 0, kib_s: 0.0 });
-        let _ = self.tx.send(match action {
+        self.send_cmd(match action {
             Action::ReadRom => Cmd::ReadRom,
             _ => Cmd::ReadSave,
         });
@@ -649,7 +677,7 @@ impl App {
                     let u = UserSave::ALL[selected];
                     self.user_save = Some(u);
                     self.flow = Flow::None;
-                    let _ = self.tx.send(Cmd::SetSaveType(Some(u)));
+                    self.send_cmd(Cmd::SetSaveType(Some(u)));
                     self.run_action(); // the same action, now that the type is known
                 }
                 _ => {}
@@ -681,7 +709,7 @@ impl App {
             }
             (Flow::Confirming { action, file, no_backup }, Key::Char('y') | Key::Char('Y')) => {
                 self.progress = Some(ProgressView { label: action.label(self.lang).into(), done: 0, total: 0, kib_s: 0.0 });
-                let _ = self.tx.send(match action {
+                self.send_cmd(match action {
                     Action::FlashRom => Cmd::FlashRom(file, !no_backup),
                     _ => Cmd::WriteSave(file),
                 });
@@ -771,6 +799,7 @@ impl App {
                 let out = self.batch.as_mut().map(|b| b.flash_result(r, Instant::now())).unwrap_or_default();
                 self.batch_out(out);
             }
+            Event::Idle => self.pending = self.pending.saturating_sub(1),
             Event::Progress { label, done, total, kib_s } => {
                 self.progress = Some(ProgressView { label, done, total, kib_s });
             }
@@ -1193,9 +1222,29 @@ mod tests {
         down(&mut a, Key::Enter);
         rx.try_recv().unwrap();
         a.on_event(Event::Connected(Err("le lecteur ne répond pas".into())));
+        assert!(a.busy(), "until the worker says it is done");
+        a.on_event(Event::Idle);
         assert_eq!(a.stage, Stage::Readers);
         assert!(!a.busy());
         assert_eq!(a.banner, Some(("le lecteur ne répond pas".into(), true)));
+    }
+
+    #[test]
+    fn a_worker_that_is_gone_is_said_once_and_nothing_stays_waiting() {
+        let (mut a, rx) = fresh(vec![plugged(ReaderKind::GbxCart)]);
+        down(&mut a, Key::Enter);
+        down(&mut a, Key::Enter);
+        a.tick(Instant::now());
+        down(&mut a, Key::Enter);
+        rx.try_recv().unwrap();
+        assert!(a.busy());
+        a.worker_lost();
+        assert!(!a.busy());
+        assert_eq!(a.stage, Stage::System);
+        assert_eq!(a.banner, Some((crate::msg::worker_lost(a.lang), true)));
+        a.banner = None;
+        a.worker_lost();
+        assert_eq!(a.banner, None);
     }
 
     #[test]
@@ -1299,8 +1348,8 @@ mod tests {
             vec![]
         }
         fn rescan(&self) {}
-        fn add_manual(&self, _: &str) -> Result<zerocart_send::send::Peer, String> {
-            Err("non".into())
+        fn add_manual(&self, _: &str) -> Result<zerocart_send::send::Peer, zerocart_send::SendError> {
+            Err(zerocart_send::SendError::ThisDevice)
         }
         fn send(
             &self,
@@ -1308,8 +1357,8 @@ mod tests {
             _: Vec<zerocart_send::send::Outgoing>,
             _: &mut dyn FnMut(zerocart_send::send::SendEvent),
             _: &zerocart_send::send::Cancel,
-        ) -> Result<zerocart_send::send::Outcome, String> {
-            Err("non".into())
+        ) -> Result<zerocart_send::send::Outcome, zerocart_send::SendError> {
+            Err(zerocart_send::SendError::NoAnswer)
         }
     }
 
@@ -1652,7 +1701,7 @@ mod tests {
         down(&mut a, Key::Enter);
         assert!(matches!(rx.try_recv().unwrap(), Cmd::Analyze), "a blank cartridge has no header: the chip is analysed anyway");
         a.on_event(Event::Analysis(Err("aucune cartouche".into())));
-        assert!(a.analysing == false);
+        assert!(!a.analysing);
         a.on_event(Event::Detected(Ok((reader(), Some(cart())))));
         down(&mut a, Key::Enter);
         rx.try_recv().unwrap();

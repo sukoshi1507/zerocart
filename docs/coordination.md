@@ -1,5 +1,7 @@
 # coordination.md — ZeroCart : analyse et essais sur l'appareil
 
+> **Note historique** (session du 2026-12-01, rangée dans `docs/` le 2026-12-15) : elle ne décrit pas l'état actuel.
+
 > Document de passation pour un LLM partenaire (ou pour l'utilisateur).
 > Écrit le 2026-12-01 après une session d'analyse du dépôt et d'essais sur le
 > CardputerZero (`sukoshi@192.168.1.149`).

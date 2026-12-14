@@ -1,5 +1,6 @@
 //! Flash chip identification, following FlashGBX's `DetectFlash` for the profiles with a plain
 //! "reset / read identifier" sequence. It writes only reset, unlock and identifier-read commands.
+use crate::error::FlashError;
 use crate::cfi::{self, Cfi};
 use crate::profile::{Cmds, Profile};
 use zerocart_core::GbxCart;
@@ -85,7 +86,7 @@ fn id_bytes(buf: &[u8], len: usize, offsets: Option<&Vec<usize>>) -> Vec<u8> {
 
 type Key = (Cmds, u32);
 
-pub fn detect(bus: &mut dyn FlashBus, profiles: &[Profile], kind: &str) -> Result<Detection, String> {
+pub fn detect(bus: &mut dyn FlashBus, profiles: &[Profile], kind: &str) -> Result<Detection, FlashError> {
     let agb = kind == "AGB";
     let mut resets: Vec<Cmds> = Vec::new();
     // groups of profiles sharing one identifier command: key -> (profile indexes, bytes to read)

@@ -3,6 +3,7 @@ pub mod chis;
 pub mod configs;
 pub mod db;
 pub mod device;
+pub mod files;
 pub mod fwupdate;
 pub mod header;
 pub mod krikzz;
@@ -12,6 +13,8 @@ pub mod megadrive;
 pub mod reader;
 pub mod romsize;
 pub mod savetype;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 pub mod transport;
 
 pub use configs::configs_dir;
@@ -32,9 +35,6 @@ pub enum Error {
     NotSupported(&'static str),
     #[error("the device reported an error (ack {0:#04x})")]
     Nack(u8),
-    /// A planned feature that has no implementation yet (the Mega Drive).
-    #[error("{0} : bientôt")]
-    Planned(&'static str),
     #[error("cancelled")]
     Cancelled,
     #[error("short read: got {got} of {want} bytes")]

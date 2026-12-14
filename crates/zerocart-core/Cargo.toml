@@ -12,3 +12,7 @@ serde_json = "1"
 sha1 = "0.10"
 crc32fast = "1"
 nusb = "0.2.9"
+
+[features]
+# test support for the other crates of the workspace (dev-dependencies only)
+testing = []

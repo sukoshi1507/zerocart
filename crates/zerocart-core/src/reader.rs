@@ -22,7 +22,7 @@ pub const HEADER_LEN: usize = 0x180;
 pub enum ReaderKind {
     GbxCart,
     Chisflash,
-    /// Krikzz's Mega Drive cartridge programmer. PLACEHOLDER: planned, not implemented ([`crate::krikzz`]).
+    /// Krikzz's Mega Drive cartridge programmer ([`crate::krikzz`]); not a [`CartReader`].
     KrikzzMd,
     /// X-death's MD Dumper ([`crate::mddumper`]), Mega Drive.
     MdDumper,
@@ -45,15 +45,10 @@ impl ReaderKind {
             Self::KrikzzMd | Self::MdDumper => &[CartKind::MegaDrive],
         }
     }
-
-    /// Planned but not implemented: every operation answers "bientôt" and the application does not offer it yet.
-    pub fn is_placeholder(self) -> bool {
-        matches!(self, Self::KrikzzMd)
-    }
 }
 
 /// The system of a cartridge. `Gb` covers GB and GBC (same reader path; the header's CGB flag tells them apart).
-/// The Mega Drive is a PLACEHOLDER (no reader operation is implemented for it). ZeroCart is meant to flash cartridges
+/// The Mega Drive readers are [`MdProgrammer`](crate::megadrive::MdProgrammer)s. ZeroCart is meant to flash cartridges
 /// of any system (Master System, Super Famicom... later): `non_exhaustive`, add a variant when its reader exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -86,10 +81,6 @@ impl CartKind {
             Self::Gba => Some(CartMode::Agb),
             Self::MegaDrive => None,
         }
-    }
-
-    pub fn is_placeholder(self) -> bool {
-        matches!(self, Self::MegaDrive)
     }
 }
 
@@ -421,11 +412,8 @@ mod tests {
     fn kinds_of_readers_and_cartridges() {
         for k in [ReaderKind::GbxCart, ReaderKind::Chisflash] {
             assert_eq!(k.cart_kinds(), &[CartKind::Gb, CartKind::Gba]);
-            assert!(!k.is_placeholder());
         }
         assert_eq!(ReaderKind::KrikzzMd.cart_kinds(), &[CartKind::MegaDrive]);
-        assert!(ReaderKind::KrikzzMd.is_placeholder() && CartKind::MegaDrive.is_placeholder());
-        assert!(!CartKind::Gb.is_placeholder() && !CartKind::Gba.is_placeholder());
         for m in [CartMode::Dmg, CartMode::Agb] {
             assert_eq!(CartKind::from_mode(m).mode(), Some(m));
         }

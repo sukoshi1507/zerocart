@@ -745,37 +745,41 @@ pub(crate) mod mock {
     /// Scripted transport: each written command byte queues the canned reply registered for it.
     pub struct Mock {
         pub written: Vec<u8>,
-        pub inbox: VecDeque<u8>,
+        pub out: VecDeque<u8>,
         pub replies: Vec<(Vec<u8>, Vec<u8>)>,
     }
     impl Mock {
         pub fn new(replies: Vec<(Vec<u8>, Vec<u8>)>) -> Self {
-            Self { written: vec![], inbox: VecDeque::new(), replies }
+            Self { written: vec![], out: VecDeque::new(), replies }
         }
     }
-    impl Transport for Mock {
-        fn write_all(&mut self, data: &[u8]) -> Result<()> {
+    impl Mock {
+        /// What the host sends.
+        fn feed(&mut self, data: &[u8]) {
             self.written.extend_from_slice(data);
             for (prefix, reply) in &self.replies {
                 if data.starts_with(prefix) {
-                    self.inbox.extend(reply.iter().copied());
+                    self.out.extend(reply.iter().copied());
                     break;
                 }
             }
-            Ok(())
         }
-        fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
-            let n = buf.len().min(self.inbox.len());
-            for b in buf.iter_mut().take(n) {
-                *b = self.inbox.pop_front().unwrap();
-            }
-            Ok(n)
-        }
-        fn set_timeout(&mut self, _: Duration) -> Result<()> { Ok(()) }
-        fn set_baud(&mut self, _: u32) -> Result<()> { Ok(()) }
-        fn clear_input(&mut self) -> Result<()> { self.inbox.clear(); Ok(()) }
+    }
+    crate::sim_transport!(Mock);
+
+    /// The firmware answer of a GBFlash, then the replies a test adds.
+    pub fn gbflash(replies: Vec<(Vec<u8>, Vec<u8>)>) -> GbxCart<Mock> {
+        let mut info = vec![8, b'L', 0, 15, 13];
+        info.extend_from_slice(&1u32.to_be_bytes());
+        info.extend_from_slice(&[7]);
+        info.extend_from_slice(b"GBFlash");
+        info.extend_from_slice(&[1, 1]);
+        let mut all = vec![(vec![cmd::QUERY_FW_INFO], info)];
+        all.extend(replies);
+        GbxCart::connect(Mock::new(all), Duration::ZERO).expect("the simulated GBFlash answers")
     }
 }
+
 
 #[cfg(test)]
 mod tests {
@@ -848,24 +852,18 @@ mod tests {
 
 #[cfg(test)]
 mod dump_tests {
-    use super::mock::Mock;
+    use super::mock::gbflash;
     use super::*;
     use crate::mapper::DmgMapper;
 
     #[test]
     fn dumps_two_banks_selecting_each_and_sums_like_the_header() {
-        let mut info = vec![8, b'L', 0, 15, 13];
-        info.extend_from_slice(&1u32.to_be_bytes());
-        info.extend_from_slice(&[7]);
-        info.extend_from_slice(b"GBFlash");
-        info.extend_from_slice(&[1, 1]);
         let replies = vec![
-            (vec![cmd::QUERY_FW_INFO], info),
             (vec![cmd::SET_VARIABLE], vec![1]),
             (vec![cmd::DMG_CART_WRITE], vec![1]),
             (vec![cmd::DMG_CART_READ], vec![1; 0x100]),
         ];
-        let mut dev = GbxCart::connect(Mock::new(replies), Duration::ZERO).unwrap();
+        let mut dev = gbflash(replies);
         dev.mode = Some(CartMode::Dmg);
         let mut out = Vec::new();
         let mut last = 0;
@@ -880,18 +878,12 @@ mod dump_tests {
 
     #[test]
     fn cancelling_stops_the_dump() {
-        let mut info = vec![8, b'L', 0, 15, 13];
-        info.extend_from_slice(&1u32.to_be_bytes());
-        info.extend_from_slice(&[7]);
-        info.extend_from_slice(b"GBFlash");
-        info.extend_from_slice(&[1, 1]);
         let replies = vec![
-            (vec![cmd::QUERY_FW_INFO], info),
             (vec![cmd::SET_VARIABLE], vec![1]),
             (vec![cmd::DMG_CART_WRITE], vec![1]),
             (vec![cmd::DMG_CART_READ], vec![0; 0x100]),
         ];
-        let mut dev = GbxCart::connect(Mock::new(replies), Duration::ZERO).unwrap();
+        let mut dev = gbflash(replies);
         dev.mode = Some(CartMode::Dmg);
         let r = dev.dump_dmg_rom(DmgMapper::RomOnly, 0x8000, &mut Vec::new(), &mut |_| false);
         assert!(matches!(r, Err(Error::Cancelled)));
@@ -900,18 +892,12 @@ mod dump_tests {
 
 #[cfg(test)]
 mod ram_tests {
-    use super::mock::Mock;
+    use super::mock::{gbflash, Mock};
     use super::*;
     use crate::mapper::DmgMapper;
 
-    fn mock() -> Mock {
-        let mut info = vec![8, b'L', 0, 15, 13];
-        info.extend_from_slice(&1u32.to_be_bytes());
-        info.extend_from_slice(&[7]);
-        info.extend_from_slice(b"GBFlash");
-        info.extend_from_slice(&[1, 1]);
-        Mock::new(vec![
-            (vec![cmd::QUERY_FW_INFO], info),
+    fn dev() -> GbxCart<Mock> {
+        gbflash(vec![
             (vec![cmd::SET_VARIABLE], vec![1]),
             (vec![cmd::DMG_CART_WRITE], vec![1]),
             (vec![cmd::DMG_CART_READ], vec![0x77; 0x100]),
@@ -935,7 +921,7 @@ mod ram_tests {
 
     #[test]
     fn reads_all_banks_and_disables_the_ram_afterwards() {
-        let mut dev = GbxCart::connect(mock(), Duration::ZERO).unwrap();
+        let mut dev = dev();
         dev.mode = Some(CartMode::Dmg);
         let data = dev.read_dmg_ram(DmgMapper::Mbc5, 0x4000, &mut |_| true).unwrap();
         assert_eq!(data.len(), 0x4000);
@@ -948,7 +934,7 @@ mod ram_tests {
 
     #[test]
     fn cancelled_read_still_disables_the_ram() {
-        let mut dev = GbxCart::connect(mock(), Duration::ZERO).unwrap();
+        let mut dev = dev();
         dev.mode = Some(CartMode::Dmg);
         let r = dev.read_dmg_ram(DmgMapper::Mbc5, 0x4000, &mut |_| false);
         assert!(matches!(r, Err(Error::Cancelled)));
@@ -958,17 +944,11 @@ mod ram_tests {
 
 #[cfg(test)]
 mod flash_tests {
-    use super::mock::Mock;
+    use super::mock::{gbflash, Mock};
     use super::*;
 
     fn dev(program_ack: u8) -> GbxCart<Mock> {
-        let mut info = vec![8, b'L', 0, 15, 13];
-        info.extend_from_slice(&1u32.to_be_bytes());
-        info.extend_from_slice(&[7]);
-        info.extend_from_slice(b"GBFlash");
-        info.extend_from_slice(&[1, 1]);
-        let mock = Mock::new(vec![
-            (vec![cmd::QUERY_FW_INFO], info),
+        gbflash(vec![
             (vec![cmd::SET_VARIABLE], vec![1]),
             (vec![cmd::SET_MODE_DMG], vec![1]),
             (vec![cmd::SET_FLASH_CMD], vec![1]),
@@ -976,8 +956,7 @@ mod flash_tests {
             (vec![0x11], vec![program_ack]),
             (vec![0x22], vec![program_ack]),
             (vec![0xAB], vec![program_ack]),
-        ]);
-        GbxCart::connect(mock, Duration::ZERO).unwrap()
+        ])
     }
 
     #[test]
@@ -1040,26 +1019,16 @@ mod flash_tests {
 
 #[cfg(test)]
 mod ram_write_tests {
-    use super::mock::Mock;
+    use super::mock::{gbflash, Mock};
     use super::*;
     use crate::mapper::DmgMapper;
 
     fn dev() -> GbxCart<Mock> {
-        let mut info = vec![8, b'L', 0, 15, 13];
-        info.extend_from_slice(&1u32.to_be_bytes());
-        info.extend_from_slice(&[7]);
-        info.extend_from_slice(b"GBFlash");
-        info.extend_from_slice(&[1, 1]);
-        let mut d = GbxCart::connect(
-            Mock::new(vec![
-                (vec![cmd::QUERY_FW_INFO], info),
-                (vec![cmd::SET_VARIABLE], vec![1]),
-                (vec![cmd::DMG_CART_WRITE], vec![1]),
-                (vec![cmd::DMG_CART_WRITE_SRAM], vec![1]),
-            ]),
-            Duration::ZERO,
-        )
-        .unwrap();
+        let mut d = gbflash(vec![
+            (vec![cmd::SET_VARIABLE], vec![1]),
+            (vec![cmd::DMG_CART_WRITE], vec![1]),
+            (vec![cmd::DMG_CART_WRITE_SRAM], vec![1]),
+        ]);
         d.mode = Some(CartMode::Dmg);
         d
     }
@@ -1090,27 +1059,17 @@ mod ram_write_tests {
 
 #[cfg(test)]
 mod agb_flash_tests {
-    use super::mock::Mock;
+    use super::mock::{gbflash, Mock};
     use super::*;
 
     fn dev() -> GbxCart<Mock> {
-        let mut info = vec![8, b'L', 0, 15, 13];
-        info.extend_from_slice(&1u32.to_be_bytes());
-        info.extend_from_slice(&[7]);
-        info.extend_from_slice(b"GBFlash");
-        info.extend_from_slice(&[1, 1]);
-        let mut d = GbxCart::connect(
-            Mock::new(vec![
-                (vec![cmd::QUERY_FW_INFO], info),
-                (vec![cmd::SET_VARIABLE], vec![1]),
-                (vec![cmd::SET_MODE_AGB], vec![1]),
-                (vec![cmd::SET_FLASH_CMD], vec![1]),
-                (vec![cmd::DMG_SET_BANK_CHANGE_CMD], vec![1]),
-                (vec![1], vec![1]),
-            ]),
-            Duration::ZERO,
-        )
-        .unwrap();
+        let mut d = gbflash(vec![
+            (vec![cmd::SET_VARIABLE], vec![1]),
+            (vec![cmd::SET_MODE_AGB], vec![1]),
+            (vec![cmd::SET_FLASH_CMD], vec![1]),
+            (vec![cmd::DMG_SET_BANK_CHANGE_CMD], vec![1]),
+            (vec![1], vec![1]),
+        ]);
         d.mode = Some(CartMode::Agb);
         d
     }
@@ -1142,24 +1101,14 @@ mod agb_flash_tests {
 
 #[cfg(test)]
 mod agb_sram_write_tests {
-    use super::mock::Mock;
+    use super::mock::{gbflash, Mock};
     use super::*;
 
     fn dev() -> GbxCart<Mock> {
-        let mut info = vec![8, b'L', 0, 15, 13];
-        info.extend_from_slice(&1u32.to_be_bytes());
-        info.extend_from_slice(&[7]);
-        info.extend_from_slice(b"GBFlash");
-        info.extend_from_slice(&[1, 1]);
-        let mut d = GbxCart::connect(
-            Mock::new(vec![
-                (vec![cmd::QUERY_FW_INFO], info),
-                (vec![cmd::SET_VARIABLE], vec![1]),
-                (vec![0x33], vec![1]),
-            ]),
-            Duration::ZERO,
-        )
-        .unwrap();
+        let mut d = gbflash(vec![
+            (vec![cmd::SET_VARIABLE], vec![1]),
+            (vec![0x33], vec![1]),
+        ]);
         d.mode = Some(CartMode::Agb);
         d
     }

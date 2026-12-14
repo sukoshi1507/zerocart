@@ -1,0 +1,30 @@
+# Fuzz targets for what comes from outside: the HTTP requests of ZeroSend and the packets of the MD Dumper.
+# Not part of the workspace (they need libFuzzer). See README.md.
+[package]
+name = "zerocart-fuzz"
+version = "0.0.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+zerocart-core = { path = "../crates/zerocart-core" }
+zerocart-send = { path = "../crates/zerocart-send" }
+
+[[bin]]
+name = "read_request"
+path = "fuzz_targets/read_request.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "md_packet"
+path = "fuzz_targets/md_packet.rs"
+test = false
+doc = false
+
+[workspace]

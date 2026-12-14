@@ -1,5 +1,6 @@
 //! Erasing and programming. Only the case verified so far is supported: Game Boy, AMD command set, single
 //! (unbuffered) writes through the reader's firmware, WR as write-enable, MBC5 bank switching.
+use crate::error::FlashError;
 use crate::detect::{detect, FlashBus};
 use crate::profile::Profile;
 use zerocart_core::mapper::{DmgMapper, ROM_BANK_SIZE};
@@ -25,16 +26,16 @@ pub struct EraseStep {
     pub wait: Option<(u32, u16, u16)>,
 }
 
-pub fn erase_plan(p: &Profile, sa: u32) -> Result<Vec<EraseStep>, String> {
+pub fn erase_plan(p: &Profile, sa: u32) -> Result<Vec<EraseStep>, FlashError> {
     erase_plan_for(p, "sector_erase", sa)
 }
 
 /// The steps of an erase command list (`sector_erase` or `chip_erase`) with its `_wait_for` list.
-pub fn erase_plan_for(p: &Profile, key: &str, sa: u32) -> Result<Vec<EraseStep>, String> {
+pub fn erase_plan_for(p: &Profile, key: &str, sa: u32) -> Result<Vec<EraseStep>, FlashError> {
     let cmds = p.raw["commands"][key].as_array().ok_or(format!("profile has no {key}"))?;
     let waits = p.raw["commands"][format!("{key}_wait_for")].as_array().ok_or(format!("profile has no {key}_wait_for"))?;
     if cmds.len() != waits.len() {
-        return Err(format!("{key} and {key}_wait_for differ in length"));
+        return Err(format!("{key} and {key}_wait_for differ in length").into());
     }
     let mut out = Vec::new();
     for (c, w) in cmds.iter().zip(waits) {
@@ -52,7 +53,7 @@ pub fn erase_plan_for(p: &Profile, key: &str, sa: u32) -> Result<Vec<EraseStep>,
 }
 
 /// Erases the sector at `sa` (the bus address it is reached at) and waits until the chip reports it done.
-pub fn erase_sector(bus: &mut dyn FlashBus, p: &Profile, sa: u32, poll: Duration, max_polls: u32) -> Result<(), String> {
+pub fn erase_sector(bus: &mut dyn FlashBus, p: &Profile, sa: u32, poll: Duration, max_polls: u32) -> Result<(), FlashError> {
     let plan = erase_plan(p, sa)?;
     bus.write_cmds(&p.reset)?;
     for step in plan {
@@ -73,13 +74,13 @@ pub fn erase_sector(bus: &mut dyn FlashBus, p: &Profile, sa: u32, poll: Duration
                 }
                 polls += 1;
                 if polls >= max_polls {
-                    return Err(format!("erase timed out (last status {:02X}{:02X})", r[1], r[0]));
+                    return Err(format!("erase timed out (last status {:02X}{:02X})", r[1], r[0]).into());
                 }
                 std::thread::sleep(poll);
             }
         }
     }
-    bus.write_cmds(&p.reset)
+    Ok(bus.write_cmds(&p.reset)?)
 }
 
 /// The part of a sector inside one 16 KiB ROM bank.
@@ -106,7 +107,7 @@ pub fn needs_separator(bank: usize) -> bool {
 }
 
 /// Checks that a sector rewrite is something this code supports, and where it goes.
-pub fn plan_rewrite(p: &Profile, offset: u64, len: usize) -> Result<Plan, String> {
+pub fn plan_rewrite(p: &Profile, offset: u64, len: usize) -> Result<Plan, FlashError> {
     if p.kind != "DMG" || p.command_set.as_deref() != Some("AMD") || p.write_pin.as_deref() != Some("WR") {
         return Err("only Game Boy / AMD / WR-pin profiles are supported so far".into());
     }
@@ -131,7 +132,7 @@ pub fn plan_rewrite(p: &Profile, offset: u64, len: usize) -> Result<Plan, String
 /// Programs `data` at the bus `address` one byte at a time with the profile's `single_write` sequence (the unlock
 /// commands, then the byte), polling DQ7 after each byte. Bytes that are 0xFF are skipped (an erased chip already
 /// holds them). For readers that only offer plain bus writes. Slow (one command round trip per cycle), exact.
-pub fn program_single(bus: &mut dyn FlashBus, p: &Profile, address: u32, data: &[u8], max_polls: u32) -> Result<(), String> {
+pub fn program_single(bus: &mut dyn FlashBus, p: &Profile, address: u32, data: &[u8], max_polls: u32) -> Result<(), FlashError> {
     let cmds = p.raw["commands"]["single_write"].as_array().ok_or("profile has no single_write")?;
     // the leading commands with a fixed address are the unlock cycles; the last one ("PA", "PD") is the byte
     let unlock: Vec<(u32, u16)> = cmds
@@ -159,7 +160,7 @@ pub fn program_single(bus: &mut dyn FlashBus, p: &Profile, address: u32, data: &
             }
             polls += 1;
             if polls >= max_polls {
-                return Err(format!("programming 0x{at:X} timed out (read {b:02X}, wrote {byte:02X})"));
+                return Err(format!("programming 0x{at:X} timed out (read {b:02X}, wrote {byte:02X})").into());
             }
         }
     }
@@ -167,7 +168,7 @@ pub fn program_single(bus: &mut dyn FlashBus, p: &Profile, address: u32, data: &
 }
 
 /// The firmware parameters for a profile (single write, AMD, WR).
-pub fn programmer(p: &Profile) -> Result<FlashProgrammer, String> {
+pub fn programmer(p: &Profile) -> Result<FlashProgrammer, FlashError> {
     let cmds = p.raw["commands"]["single_write"].as_array().ok_or("no single_write")?;
     let parsed: Vec<(u32, u16)> = cmds
         .iter()
@@ -187,7 +188,7 @@ pub fn programmer(p: &Profile) -> Result<FlashProgrammer, String> {
     })
 }
 
-fn select_bank<T: Transport>(dev: &mut GbxCart<T>, bank: usize) -> Result<(), String> {
+fn select_bank<T: Transport>(dev: &mut GbxCart<T>, bank: usize) -> Result<(), FlashError> {
     let e = |x: zerocart_core::Error| x.to_string();
     for (a, v) in DmgMapper::Mbc5.select_rom_bank(bank).0 {
         dev.cart_write(a, v).map_err(e)?;
@@ -195,12 +196,12 @@ fn select_bank<T: Transport>(dev: &mut GbxCart<T>, bank: usize) -> Result<(), St
     if needs_separator(bank) {
         dev.cart_write(0x4000, 0).map_err(e)?; // MBC5 "ROM write bank switch separator"
     }
-    dev.set_var(zerocart_core::device::var::DMG_ROM_BANK, bank as u32).map_err(e)
+    Ok(dev.set_var(zerocart_core::device::var::DMG_ROM_BANK, bank as u32).map_err(e)?)
 }
 
 /// Sets the voltage (the profile's, else the other one), verifies the chip answers as `p` expects at that voltage,
 /// and loads the programming parameters into the reader. Nothing is written to the chip before the match.
-pub fn prepare_chip<T: Transport>(dev: &mut GbxCart<T>, p: &Profile, progress: &mut dyn FnMut(&str)) -> Result<(), String> {
+pub fn prepare_chip<T: Transport>(dev: &mut GbxCart<T>, p: &Profile, progress: &mut dyn FnMut(&str)) -> Result<(), FlashError> {
     let first = p.voltage == 3.3;
     let mut found = false;
     for v33 in [first, !first] {
@@ -212,13 +213,13 @@ pub fn prepare_chip<T: Transport>(dev: &mut GbxCart<T>, p: &Profile, progress: &
         }
     }
     if !found {
-        return Err("the chip did not answer as this profile expects at either voltage: nothing was erased".into());
+        return Err(FlashError::NoChip);
     }
-    dev.configure_flash_programmer(&programmer(p)?).map_err(|e| e.to_string())
+    Ok(dev.configure_flash_programmer(&programmer(p)?).map_err(|e| e.to_string())?)
 }
 
 /// Reads `plan`'s range back from the cartridge.
-fn read_range<T: Transport>(dev: &mut GbxCart<T>, plan: &Plan) -> Result<Vec<u8>, String> {
+fn read_range<T: Transport>(dev: &mut GbxCart<T>, plan: &Plan) -> Result<Vec<u8>, FlashError> {
     let mut out = Vec::new();
     for seg in &plan.segments {
         select_bank(dev, seg.bank)?;
@@ -228,7 +229,7 @@ fn read_range<T: Transport>(dev: &mut GbxCart<T>, plan: &Plan) -> Result<Vec<u8>
 }
 
 /// Positions where the cartridge differs from `data`.
-fn diffs<T: Transport>(dev: &mut GbxCart<T>, plan: &Plan, data: &[u8]) -> Result<Vec<usize>, String> {
+fn diffs<T: Transport>(dev: &mut GbxCart<T>, plan: &Plan, data: &[u8]) -> Result<Vec<usize>, FlashError> {
     let have = read_range(dev, plan)?;
     Ok(have.iter().zip(data).enumerate().filter(|(_, (h, w))| h != w).map(|(i, _)| i).collect())
 }
@@ -242,7 +243,7 @@ pub fn rewrite_one<T: Transport>(
     offset: u64,
     data: &[u8],
     progress: &mut dyn FnMut(&str),
-) -> Result<(), String> {
+) -> Result<(), FlashError> {
     let plan = plan_rewrite(p, offset, data.len())?;
     let e = |x: zerocart_core::Error| x.to_string();
     for attempt in 1..=MAX_ATTEMPTS {
@@ -275,14 +276,14 @@ pub fn rewrite_one<T: Transport>(
             dev.write_cmds(&p.reset)?;
         }
     }
-    Err(format!("sector 0x{offset:X} still differs after {MAX_ATTEMPTS} attempts"))
+    Err(format!("sector 0x{offset:X} still differs after {MAX_ATTEMPTS} attempts").into())
 }
 
 const MAX_ATTEMPTS: usize = 3;
 
 /// Runs `read` until two reads agree (at most 3), because a read can very occasionally return garbage for a few
 /// kilobytes. Returns the agreed data, or an error when no two of three reads are identical.
-pub fn read_until_stable(mut read: impl FnMut() -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
+pub fn read_until_stable<E: From<FlashError>>(mut read: impl FnMut() -> Result<Vec<u8>, E>) -> Result<Vec<u8>, E> {
     let a = read()?;
     let b = read()?;
     if a == b {
@@ -295,7 +296,7 @@ pub fn read_until_stable(mut read: impl FnMut() -> Result<Vec<u8>, String>) -> R
     if c == b {
         return Ok(b);
     }
-    Err("three reads of the cartridge all differ: check the contacts".into())
+    Err(FlashError::from("three reads of the cartridge all differ: check the contacts").into())
 }
 
 /// Contiguous runs `(start, length)` in a sorted list of positions.
@@ -317,7 +318,7 @@ pub fn rewrite_sector<T: Transport>(
     offset: u64,
     data: &[u8],
     progress: &mut dyn FnMut(&str),
-) -> Result<(), String> {
+) -> Result<(), FlashError> {
     plan_rewrite(p, offset, data.len())?;
     prepare_chip(dev, p, progress)?;
     rewrite_one(dev, p, offset, data, progress)
@@ -339,17 +340,17 @@ pub fn flash_rom<T: Transport>(
     rom: &[u8],
     progress: &mut dyn FnMut(usize, usize, &str),
     cancel: &dyn Fn() -> bool,
-) -> Result<FlashReport, String> {
+) -> Result<FlashReport, FlashError> {
     let chip: u64 = sectors.last().map_or(0, |s| s.0 + s.1 as u64);
     if rom.is_empty() || rom.len() as u64 > chip {
-        return Err(format!("the ROM ({} bytes) does not fit the chip ({chip} bytes)", rom.len()));
+        return Err(FlashError::TooLarge { image: rom.len() as u64, chip });
     }
     let used: Vec<&(u64, u32)> = sectors.iter().filter(|s| s.0 < rom.len() as u64).collect();
     prepare_chip(dev, p, &mut |m| progress(0, used.len(), m))?;
     let mut report = FlashReport::default();
     for (i, &&(off, size)) in used.iter().enumerate() {
         if cancel() {
-            return Err("cancelled".into());
+            return Err(FlashError::Cancelled);
         }
         let mut target = rom[off as usize..(off as usize + size as usize).min(rom.len())].to_vec();
         target.resize(size as usize, 0xFF);
@@ -425,7 +426,7 @@ mod tests {
     #[test]
     fn two_matching_reads_are_enough() {
         let mut n = 0;
-        let r = read_until_stable(|| { n += 1; Ok(vec![1, 2, 3]) }).unwrap();
+        let r = read_until_stable::<String>(|| { n += 1; Ok(vec![1, 2, 3]) }).unwrap();
         assert_eq!((r, n), (vec![1, 2, 3], 2));
     }
 
@@ -433,18 +434,18 @@ mod tests {
     fn a_single_glitched_read_is_outvoted() {
         let reads = [vec![9, 9, 9], vec![1, 2, 3], vec![1, 2, 3]];
         let mut i = 0;
-        let r = read_until_stable(|| { i += 1; Ok(reads[i - 1].clone()) }).unwrap();
+        let r = read_until_stable::<String>(|| { i += 1; Ok(reads[i - 1].clone()) }).unwrap();
         assert_eq!(r, vec![1, 2, 3]);
         let reads = [vec![1, 2, 3], vec![9, 9, 9], vec![1, 2, 3]];
         let mut i = 0;
-        assert_eq!(read_until_stable(|| { i += 1; Ok(reads[i - 1].clone()) }).unwrap(), vec![1, 2, 3]);
+        assert_eq!(read_until_stable::<String>(|| { i += 1; Ok(reads[i - 1].clone()) }).unwrap(), vec![1, 2, 3]);
     }
 
     #[test]
     fn three_different_reads_are_an_error() {
         let reads = [vec![1], vec![2], vec![3]];
         let mut i = 0;
-        assert!(read_until_stable(|| { i += 1; Ok(reads[i - 1].clone()) }).is_err());
+        assert!(read_until_stable::<String>(|| { i += 1; Ok(reads[i - 1].clone()) }).is_err());
     }
 
     /// A chip that is busy for a few reads after each program cycle and keeps what is programmed (bits only clear).
@@ -506,7 +507,7 @@ mod tests {
             fn set_we_pin(&mut self, _: u8) -> Result<(), String> { Ok(()) }
         }
         let r = program_single(&mut Stuck, &profile(), 0x4000, &[0x80], 5);
-        assert!(r.unwrap_err().contains("timed out"));
+        assert!(r.unwrap_err().to_string().contains("timed out"));
     }
 
     #[test]
@@ -560,6 +561,6 @@ mod tests {
     fn a_chip_that_never_finishes_times_out_without_reset_hiding_it() {
         let mut chip = Chip { writes: vec![], busy_polls: u32::MAX };
         let r = erase_sector(&mut chip, &profile(), 0x4000, Duration::ZERO, 5);
-        assert!(r.unwrap_err().contains("timed out"));
+        assert!(r.unwrap_err().to_string().contains("timed out"));
     }
 }

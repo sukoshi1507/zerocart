@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The sending side of LocalSend: `register` with a device, `prepare-upload` (the other user accepts or declines on
 //! their screen), then `upload` of every accepted file. Each request opens its own connection, like LocalSend does.
+use crate::error::SendError;
 use crate::http::{read_response, write_request, Body, MAX_JSON};
 use crate::identity::Identity;
 use crate::protocol::{DeviceInfo, FileMeta, PrepareUploadRequest, PrepareUploadResponse, API, PORT};
@@ -46,7 +47,7 @@ impl Cancel {
 
     pub fn cancel(&self) {
         self.flag.store(true, Ordering::SeqCst);
-        if let Some(s) = self.socket.lock().unwrap().as_ref() {
+        if let Some(s) = crate::lock(&self.socket).as_ref() {
             let _ = s.shutdown(Shutdown::Both);
         }
     }
@@ -56,7 +57,7 @@ impl Cancel {
     }
 
     fn attach(&self, tcp: &TcpStream) {
-        *self.socket.lock().unwrap() = tcp.try_clone().ok();
+        *crate::lock(&self.socket) = tcp.try_clone().ok();
     }
 }
 
@@ -145,14 +146,14 @@ pub enum SendEvent {
     Uploading { file: String, index: usize, of: usize, done: u64, total: u64 },
 }
 
-fn connect(id: &Identity, peer: &Peer, timeout: Duration, cancel: &Cancel) -> Result<Box<dyn Stream>, String> {
+fn connect(id: &Identity, peer: &Peer, timeout: Duration, cancel: &Cancel) -> Result<Box<dyn Stream>, SendError> {
     let addr = SocketAddr::new(peer.ip, peer.port());
     let tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(8)).map_err(|e| short_error(&e))?;
-    tcp.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;
-    tcp.set_write_timeout(Some(Duration::from_secs(60))).map_err(|e| e.to_string())?;
+    tcp.set_read_timeout(Some(timeout)).map_err(|e| SendError::Other(e.to_string()))?;
+    tcp.set_write_timeout(Some(Duration::from_secs(60))).map_err(|e| SendError::Other(e.to_string()))?;
     cancel.attach(&tcp);
     if cancel.is_cancelled() {
-        return Err("annulé".into());
+        return Err(SendError::Cancelled);
     }
     if peer.info.uses_https() {
         let config = client_config(id, peer.verify.then_some(peer.info.fingerprint.as_str()))?;
@@ -162,13 +163,13 @@ fn connect(id: &Identity, peer: &Peer, timeout: Duration, cancel: &Cancel) -> Re
     }
 }
 
-fn short_error(e: &io::Error) -> String {
+fn short_error(e: &io::Error) -> SendError {
     match e.kind() {
-        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => "pas de réponse de l'appareil".into(),
-        io::ErrorKind::ConnectionRefused => "connexion refusée : LocalSend est-il ouvert ?".into(),
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => SendError::NoAnswer,
+        io::ErrorKind::ConnectionRefused => SendError::ConnectionRefused,
         _ => {
             let s = e.to_string();
-            if s.contains("fingerprint") { "le certificat ne correspond pas à l'empreinte de l'appareil".into() } else { s.chars().take(100).collect() }
+            if s.contains("fingerprint") { SendError::FingerprintMismatch } else { SendError::Other(s.chars().take(100).collect()) }
         }
     }
 }
@@ -178,13 +179,13 @@ fn url_encode(s: &str) -> String {
 }
 
 /// POSTs JSON and returns the status and the JSON answer, if any.
-fn request_json(id: &Identity, peer: &Peer, name: &str, query: &[(&str, &str)], body: Option<&Value>, timeout: Duration, cancel: &Cancel) -> Result<(u16, Option<Value>), String> {
+fn request_json(id: &Identity, peer: &Peer, name: &str, query: &[(&str, &str)], body: Option<&Value>, timeout: Duration, cancel: &Cancel) -> Result<(u16, Option<Value>), SendError> {
     let mut conn = connect(id, peer, timeout, cancel)?;
     let data = body.map(|v| v.to_string().into_bytes()).unwrap_or_default();
     let q: Vec<String> = query.iter().map(|(k, v)| format!("{k}={}", url_encode(v))).collect();
     let target = format!("{API}{name}{}", if q.is_empty() { String::new() } else { format!("?{}", q.join("&")) });
     let host = format!("{}:{}", peer.ip, peer.port());
-    let io_err = |e: io::Error| if cancel.is_cancelled() { "annulé".to_string() } else { short_error(&e) };
+    let io_err = |e: io::Error| if cancel.is_cancelled() { SendError::Cancelled } else { short_error(&e) };
     write_request(&mut conn, "POST", &target, &host, &[("Content-Type", "application/json".into()), ("Content-Length", data.len().to_string())]).map_err(io_err)?;
     conn.write_all(&data).and_then(|_| conn.flush()).map_err(io_err)?;
     let mut reader = BufReader::new(conn);
@@ -196,12 +197,12 @@ fn request_json(id: &Identity, peer: &Peer, name: &str, query: &[(&str, &str)], 
 }
 
 /// Introduces this device to `peer` (`register`); returns what the peer says about itself.
-pub fn register(id: &Identity, me: &DeviceInfo, peer: &Peer) -> Result<DeviceInfo, String> {
-    let body = serde_json::to_value(me).map_err(|e| e.to_string())?;
+pub fn register(id: &Identity, me: &DeviceInfo, peer: &Peer) -> Result<DeviceInfo, SendError> {
+    let body = serde_json::to_value(me).map_err(|e| SendError::Other(e.to_string()))?;
     let (status, answer) = request_json(id, peer, "register", &[], Some(&body), Duration::from_secs(4), &Cancel::new())?;
     match (status, answer) {
-        (200, Some(v)) => serde_json::from_value(v).map_err(|e| e.to_string()),
-        (s, _) => Err(format!("refusé (HTTP {s})")),
+        (200, Some(v)) => serde_json::from_value(v).map_err(|e| SendError::Other(e.to_string())),
+        (s, _) => Err(SendError::Refused(s)),
     }
 }
 
@@ -213,9 +214,9 @@ pub fn send(
     files: Vec<Outgoing>,
     progress: &mut dyn FnMut(SendEvent),
     cancel: &Cancel,
-) -> Result<Outcome, String> {
+) -> Result<Outcome, SendError> {
     if files.is_empty() {
-        return Err("rien à envoyer".into());
+        return Err(SendError::NothingToSend);
     }
     let ids: Vec<String> = files.iter().map(|_| random_hex(16)).collect();
     let request = PrepareUploadRequest {
@@ -229,10 +230,10 @@ pub fn send(
             .collect(),
     };
     progress(SendEvent::Waiting);
-    let body = serde_json::to_value(&request).map_err(|e| e.to_string())?;
+    let body = serde_json::to_value(&request).map_err(|e| SendError::Other(e.to_string()))?;
     let (status, answer) = request_json(id, peer, "prepare-upload", &[], Some(&body), ACCEPT_TIMEOUT, cancel)?;
     if cancel.is_cancelled() {
-        return Err("annulé".into());
+        return Err(SendError::Cancelled);
     }
     match status {
         204 => return Ok(Outcome::MessageDelivered),
@@ -240,9 +241,9 @@ pub fn send(
         403 => return Ok(Outcome::Declined),
         409 => return Ok(Outcome::Busy),
         200 => {}
-        s => return Err(format!("refusé (HTTP {s})")),
+        s => return Err(SendError::Refused(s)),
     }
-    let answer: PrepareUploadResponse = serde_json::from_value(answer.ok_or("réponse vide")?).map_err(|e| format!("réponse invalide : {e}"))?;
+    let answer: PrepareUploadResponse = serde_json::from_value(answer.ok_or(SendError::EmptyAnswer)?).map_err(|e| SendError::InvalidAnswer(e.to_string()))?;
     let accepted: Vec<(&Outgoing, &String)> = files.iter().zip(&ids).filter(|(_, i)| answer.files.contains_key(*i)).collect();
     let total_files = accepted.len();
     for (index, (file, fid)) in accepted.iter().enumerate() {
@@ -250,7 +251,7 @@ pub fn send(
         if let Err(e) = upload(id, peer, &answer.session_id, fid, token, file, index + 1, total_files, progress, cancel) {
             if cancel.is_cancelled() {
                 let _ = request_json(id, peer, "cancel", &[("sessionId", &answer.session_id)], None, Duration::from_secs(4), &Cancel::new());
-                return Err("annulé".into());
+                return Err(SendError::Cancelled);
             }
             return Err(e);
         }
@@ -259,11 +260,11 @@ pub fn send(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn upload(id: &Identity, peer: &Peer, session: &str, file_id: &str, token: &str, f: &Outgoing, index: usize, of: usize, progress: &mut dyn FnMut(SendEvent), cancel: &Cancel) -> Result<(), String> {
+fn upload(id: &Identity, peer: &Peer, session: &str, file_id: &str, token: &str, f: &Outgoing, index: usize, of: usize, progress: &mut dyn FnMut(SendEvent), cancel: &Cancel) -> Result<(), SendError> {
     let mut conn = connect(id, peer, Duration::from_secs(60), cancel)?;
     let target = format!("{API}upload?sessionId={}&fileId={}&token={}", url_encode(session), url_encode(file_id), url_encode(token));
     let host = format!("{}:{}", peer.ip, peer.port());
-    let io_err = |e: io::Error| if cancel.is_cancelled() { "annulé".to_string() } else { short_error(&e) };
+    let io_err = |e: io::Error| if cancel.is_cancelled() { SendError::Cancelled } else { short_error(&e) };
     write_request(&mut conn, "POST", &target, &host, &[("Content-Type", "application/octet-stream".into()), ("Content-Length", f.size.to_string())]).map_err(io_err)?;
     let mut done = 0u64;
     let report = |done: u64, progress: &mut dyn FnMut(SendEvent)| progress(SendEvent::Uploading { file: f.name.clone(), index, of, done, total: f.size });
@@ -274,15 +275,15 @@ fn upload(id: &Identity, peer: &Peer, session: &str, file_id: &str, token: &str,
             report(done, progress);
         }
         Source::Path(p) => {
-            let mut src = std::fs::File::open(p).map_err(|e| e.to_string())?;
+            let mut src = std::fs::File::open(p).map_err(|e| SendError::Other(e.to_string()))?;
             let mut buf = vec![0u8; 64 * 1024];
             while done < f.size {
                 if cancel.is_cancelled() {
-                    return Err("annulé".into());
+                    return Err(SendError::Cancelled);
                 }
-                let n = src.read(&mut buf).map_err(|e| e.to_string())?;
+                let n = src.read(&mut buf).map_err(|e| SendError::Other(e.to_string()))?;
                 if n == 0 {
-                    return Err("le fichier est plus court que prévu".into());
+                    return Err(SendError::FileShortened);
                 }
                 conn.write_all(&buf[..n]).map_err(io_err)?;
                 done += n as u64;
@@ -296,7 +297,7 @@ fn upload(id: &Identity, peer: &Peer, session: &str, file_id: &str, token: &str,
     let mut rest = Vec::new();
     let _ = Body::with_headers(&mut reader, &head.headers).and_then(|b| b.take(MAX_JSON).read_to_end(&mut rest));
     if head.status != 200 {
-        return Err(format!("{} : refusé (HTTP {})", f.name, head.status));
+        return Err(SendError::FileRefused { name: f.name.clone(), status: head.status });
     }
     Ok(())
 }

@@ -8,3 +8,7 @@ description = "Flash chip profiles (from FlashGBX) and detection"
 [dependencies]
 zerocart-core = { path = "../zerocart-core" }
 serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+zerocart-core = { path = "../zerocart-core", features = ["testing"] }

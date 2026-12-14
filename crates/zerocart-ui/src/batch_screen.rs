@@ -95,7 +95,7 @@ fn copper_band(p: &mut Painter, t: f32) {
         let mid = BAND_TOP + BAND_H / 2 + (sin(t * 1.3 + k as f32 * 0.9) * (BAND_H as f32 / 2.0 - 8.0)) as i32;
         for dy in -8..=8 {
             let y = mid + dy;
-            if y < BAND_TOP || y >= BAND_TOP + BAND_H {
+            if !(BAND_TOP..BAND_TOP + BAND_H).contains(&y) {
                 continue;
             }
             let lvl = copper_level(dy, 8);

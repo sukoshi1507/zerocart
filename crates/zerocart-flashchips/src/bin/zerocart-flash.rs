@@ -198,7 +198,7 @@ fn flash_rom_cmd(
     }
     let sectors = cfi.sectors();
     println!("reading the whole cartridge ({} KiB) twice for the backup...", cfi.device_size / 1024);
-    let current = zerocart_flashchips::program::read_until_stable(|| {
+    let current = zerocart_flashchips::program::read_until_stable::<String>(|| {
         let mut v = Vec::new();
         dev.dump_dmg_rom(DmgMapper::Mbc5, cfi.device_size as usize, &mut v, &mut |_| true).map_err(|e| e.to_string())?;
         Ok(v)
@@ -263,7 +263,7 @@ fn flash_agb_cmd(
     println!("the chip answers this profile (identifier {:02X?})", &id[..4]);
     let size = cfi.device_size as usize;
     println!("reading the whole chip ({} KiB) twice for the backup...", size / 1024);
-    let current = zerocart_flashchips::program::read_until_stable(|| {
+    let current = zerocart_flashchips::program::read_until_stable::<String>(|| {
         let mut v = Vec::with_capacity(size);
         while v.len() < size {
             let n = 0x4000.min(size - v.len());

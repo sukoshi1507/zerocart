@@ -61,7 +61,7 @@ fn run() -> Result<(), String> {
     println!("reading the whole chip twice for the backup...");
     let chip = cfi.device_size as usize;
     let t0 = Instant::now();
-    let current = read_until_stable(|| read_all(&mut r, chip, &mut |_| {}))?;
+    let current = read_until_stable::<String>(|| Ok(read_all(&mut r, chip, &mut |_| {})?))?;
     std::fs::write(&backup, &current).map_err(|e| e.to_string())?;
     println!("backup written: {backup} ({:.0} s, CRC32 {:08x})", t0.elapsed().as_secs_f32(), zerocart_core::db::crc32(&current));
     if !yes {

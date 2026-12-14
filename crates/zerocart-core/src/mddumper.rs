@@ -709,6 +709,42 @@ mod tests {
         MdDumper::connect(sim).unwrap()
     }
 
+    /// A board that answers anything at all after a good wake-up: errors, never a panic (the fuzz target `md_packet`
+    /// does the same, longer).
+    #[test]
+    fn made_up_answers_give_errors_without_a_panic() {
+        struct Noise(u64, usize);
+        impl UsbLink for Noise {
+            fn send(&mut self, _: &Packet) -> Result<()> {
+                Ok(())
+            }
+            fn recv(&mut self, timeout: Duration) -> Result<Option<Packet>> {
+                if timeout == DRAIN_TIMEOUT || self.1 == 0 {
+                    return Ok(None);
+                }
+                self.1 -= 1;
+                let mut p = [0; 64];
+                for b in &mut p {
+                    self.0 ^= self.0 << 13;
+                    self.0 ^= self.0 >> 7;
+                    self.0 ^= self.0 << 17;
+                    // mostly the flags the driver waits for, so that it goes further than the first answer
+                    *b = [0, 0xFF, 0xAA, 0xBB, 0xCC, 0xDD, self.0 as u8, (self.0 >> 8) as u8][(self.0 >> 61) as usize];
+                }
+                Ok(Some(p))
+            }
+        }
+        for seed in 1..300u64 {
+            let mut d = MdDumper { link: Noise(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15), 64), version: (0, 0) };
+            let _ = d.read_header();
+            let _ = d.flash_id();
+            let _ = d.dump_rom(0x400, &mut std::io::sink(), &mut |_| true);
+            let _ = d.read_save_stream(64);
+            let _ = d.ram_present();
+            let _ = d.flash(CHIPS[0], &[0u8; 512], &mut |_| {});
+        }
+    }
+
     #[test]
     fn a_dump_is_the_rom_byte_for_byte() {
         let rom = pattern(0x10000 + 100);

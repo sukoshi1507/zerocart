@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Tests
+        run: cargo test --workspace --locked
+      - name: Tests with the test aids
+        run: cargo test -p zerocart-app --features demo --locked
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Clippy, desktop window and test aids
+        run: cargo clippy -p zerocart-app --all-targets --features desktop,demo --locked -- -D warnings
+      - name: Screens are drawn with the fonts of the device
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          for lang in fr en ja zh; do
+            cargo run -p zerocart-app --features demo --locked -- --lang "$lang" --png "screen-$lang.png" --tab info
+            test -s "screen-$lang.png"
+          done
+
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+      - name: Cross compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+      - name: Debian package (arm64)
+        run: packaging/build-deb.sh

@@ -398,4 +398,36 @@ mod tests {
         assert_eq!(url_decode("%zz"), "%zz");
         assert_eq!(url_decode("%e2%82%ac"), "€");
     }
+
+    /// Pseudo-random requests put together from the pieces the parser looks for: it answers or refuses, never panics
+    /// (the fuzz target `read_request` does the same, longer).
+    #[test]
+    fn made_up_requests_are_refused_without_a_panic() {
+        const PIECES: [&[u8]; 16] = [
+            b"GET ", b"POST ", b"/api?a=%2&b=%zz", b" HTTP/1.1", b" HTTP/2", b"\r\n", b"\n", b"\r\n\r\n", b"content-length: ",
+            b"18446744073709551615", b"99999999999999999999", b"transfer-encoding: chunked", b"ffffffffffffffff", b"0", b":", b"\xff\x00{",
+        ];
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = move |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        for _ in 0..20_000 {
+            let mut data = Vec::new();
+            for _ in 0..next(24) {
+                data.extend_from_slice(PIECES[next(PIECES.len())]);
+            }
+            let mut r = std::io::BufReader::new(&data[..]);
+            while let Ok(Some(req)) = read_request(&mut r) {
+                let Ok(mut body) = Body::new(&mut r, &req) else { break };
+                if body.json().is_err() || body.drain().is_err() {
+                    break;
+                }
+            }
+            let _ = read_response(&mut std::io::BufReader::new(&data[..]));
+        }
+    }
+
 }

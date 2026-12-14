@@ -98,6 +98,9 @@ pub fn wrap_client(config: Arc<ClientConfig>, tcp: TcpStream) -> io::Result<Box<
 
 /// Most connections served at the same time: a device that opens many more is not a LocalSend client, and each one
 /// costs a thread on a small machine.
+///
+/// A request that waits for the user's answer (up to 5 minutes, the application's `ASK_TIMEOUT`) keeps its place all
+/// that time: lower this and a few pending questions are enough to refuse every other device.
 pub const MAX_CONNECTIONS: usize = 16;
 
 /// A place among the [`MAX_CONNECTIONS`], given back when dropped.
@@ -184,6 +187,7 @@ pub fn serve<U: Ui + 'static>(receiver: Arc<Receiver<U>>, id: &Identity, bind: S
 
 #[cfg(test)]
 mod tests {
+    use crate::error::SendError;
     use super::*;
     use crate::protocol::{DeviceInfo, FileMeta};
     use crate::send::{send, Cancel, Outcome, Outgoing, Peer, SendEvent};
@@ -321,7 +325,7 @@ mod tests {
         let f = file(&s.dir, "x.bin", b"data");
         let wrong = "0".repeat(64);
         let err = send(&s.client_id, &s.me, &s.peer(true, Some(&wrong)), vec![f.clone()], &mut |_| {}, &Cancel::new()).unwrap_err();
-        assert!(err.contains("empreinte") || err.contains("certificat") || err.contains("fingerprint"), "{err}");
+        assert_eq!(err, SendError::FingerprintMismatch);
         assert!(s.log.lock().unwrap().asked.is_empty(), "the other user was never asked");
         // a device added by hand (no fingerprint to check) is trusted on first use
         let out = send(&s.client_id, &s.me, &s.peer(false, Some(&wrong)), vec![f], &mut |_| {}, &Cancel::new()).unwrap();
@@ -341,7 +345,7 @@ mod tests {
         });
         let started = std::time::Instant::now();
         let err = send(&s.client_id, &s.me, &s.peer(true, None), vec![f], &mut |_| {}, &cancel).unwrap_err();
-        assert_eq!(err, "annulé");
+        assert_eq!(err, SendError::Cancelled);
         assert!(started.elapsed() < Duration::from_secs(4), "the cancel did not wait for the other user");
         t.join().unwrap();
         s.gate.take().unwrap().send(()).unwrap(); // let the server thread finish
@@ -365,6 +369,6 @@ mod tests {
         info.port = Some(1); // nothing listens there
         let peer = Peer { info, ip: "127.0.0.1".parse().unwrap(), verify: true };
         let err = send(&id, &me, &peer, vec![Outgoing::text("x")], &mut |_| {}, &Cancel::new()).unwrap_err();
-        assert!(err.contains("refusée") || err.contains("réponse"), "{err}");
+        assert!(matches!(err, SendError::ConnectionRefused | SendError::NoAnswer), "{err}");
     }
 }

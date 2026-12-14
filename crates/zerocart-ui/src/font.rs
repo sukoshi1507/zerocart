@@ -33,7 +33,8 @@ const MEDIUM: [&str; 6] = [
 /// file (or, like fontdue, parsing every outline up front) is not an option.
 fn map_font(paths: &[&str]) -> Result<&'static [u8], String> {
     static MAPS: OnceLock<Mutex<HashMap<String, &'static [u8]>>> = OnceLock::new();
-    let mut maps = MAPS.get_or_init(Default::default).lock().unwrap();
+    // a cache: still right after a panic elsewhere while it was held
+    let mut maps = MAPS.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     for p in paths {
         if let Some(data) = maps.get(*p) {
             return Ok(*data);

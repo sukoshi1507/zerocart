@@ -208,14 +208,6 @@ pub fn write_save_user_type_warning(l: Lang, u: zerocart_core::savetype::UserSav
 }
 
 // ---- Mega Drive ----
-pub fn md_save_write_unsupported(l: Lang) -> String {
-    loc!(l,
-        fr: "Écriture de sauvegarde Mega Drive : pas encore gérée",
-        en: "Mega Drive save writing: not supported yet",
-        ja: "メガドライブのセーブ書き込みは未対応です",
-        zh: "暂不支持写入Mega Drive存档")
-    .into()
-}
 pub fn md_no_sram(l: Lang) -> String {
     loc!(l,
         fr: "Aucune mémoire de sauvegarde ne répond sur cette cartouche (cartouche flash sans SRAM ?) : rien n'est écrit",
@@ -730,6 +722,22 @@ pub fn save_read_ok(l: Lang, file: &str) -> String {
         en: format!("Save read (identical after a power cut): {file}"),
         ja: format!("セーブを読み出しました（電源断後も同一）：{file}"),
         zh: format!("存档已读取（断电后内容一致）：{file}"))
+}
+
+pub fn internal_error(l: Lang) -> String {
+    loc!(l,
+        fr: "erreur interne : Échap, puis reconnectez le lecteur",
+        en: "internal error: press Esc and reconnect the reader",
+        ja: "内部エラー：Escを押して再接続してください",
+        zh: "内部错误：请按Esc并重新连接读卡器").into()
+}
+
+pub fn worker_lost(l: Lang) -> String {
+    loc!(l,
+        fr: "erreur interne : quittez et relancez ZeroCart",
+        en: "internal error: quit and start ZeroCart again",
+        ja: "内部エラー：ZeroCartを再起動してください",
+        zh: "内部错误：请退出并重新启动ZeroCart").into()
 }
 
 #[cfg(test)]

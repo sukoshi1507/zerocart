@@ -14,6 +14,7 @@ use zerocart_send::protocol::{DeviceInfo, FileMeta};
 use zerocart_send::receive::Ui;
 use zerocart_send::send::{Cancel, Outcome, Outgoing, Peer, SendEvent};
 use zerocart_send::service::{Config, Service};
+use zerocart_send::{lock, SendError};
 use zerocart_ui::share_screen::{render_share, ShareBody, ShareRow};
 use zerocart_ui::widgets::Painter;
 use zerocart_ui::{loc, Lang, ProgressView};
@@ -23,58 +24,43 @@ const ASK_TIMEOUT: Duration = Duration::from_secs(300);
 /// Extensions of what can be sent: dumps, saves.
 const SENDABLE: &[&str] = &["bin", "md", "gen", "gba", "gb", "gbc", "sav", "srm"];
 
-/// The errors of zerocart-send are written in French (it does not know the interface language): the ones a user can
-/// meet are recognised here and shown in the current language, the others are shown as they are.
-fn localize_error(l: Lang, e: String) -> String {
-    let rest = |prefix: &str| e.strip_prefix(prefix).map(str::to_string);
-    if e == "annulé" {
-        return loc!(l, fr: e, en: "cancelled".into(), ja: "中止しました".into(), zh: "已取消".into());
-    }
-    if e == "rien à envoyer" {
-        return loc!(l, fr: e, en: "nothing to send".into(), ja: "送信するものがありません".into(), zh: "没有可发送的内容".into());
-    }
-    if e == "pas de réponse de l'appareil" {
-        return loc!(l, fr: e, en: "no answer from the device".into(), ja: "機器から応答がありません".into(), zh: "设备没有响应".into());
-    }
-    if e == "connexion refusée : LocalSend est-il ouvert ?" {
-        return loc!(l, fr: e, en: "connection refused: is LocalSend open?".into(), ja: "接続が拒否されました：LocalSendは開いていますか？".into(), zh: "连接被拒绝：LocalSend是否已打开？".into());
-    }
-    if e == "le certificat ne correspond pas à l'empreinte de l'appareil" {
-        return loc!(l,
-            fr: e,
-            en: "the certificate does not match the device's fingerprint".into(),
+/// What the user is told when a device could not be reached or a file not sent. Every cause is listed: a new one in
+/// `zerocart-send` does not compile until it has its four translations here.
+fn localize_error(l: Lang, e: SendError) -> String {
+    let english = e.to_string();
+    match e {
+        SendError::Cancelled => loc!(l, fr: "annulé".into(), en: english, ja: "中止しました".into(), zh: "已取消".into()),
+        SendError::NothingToSend => loc!(l, fr: "rien à envoyer".into(), en: english, ja: "送信するものがありません".into(), zh: "没有可发送的内容".into()),
+        SendError::NoAnswer => loc!(l, fr: "pas de réponse de l'appareil".into(), en: english, ja: "機器から応答がありません".into(), zh: "设备没有响应".into()),
+        SendError::ConnectionRefused => loc!(l,
+            fr: "connexion refusée : LocalSend est-il ouvert ?".into(),
+            en: english,
+            ja: "接続が拒否されました：LocalSendは開いていますか？".into(),
+            zh: "连接被拒绝：LocalSend是否已打开？".into()),
+        SendError::FingerprintMismatch => loc!(l,
+            fr: "le certificat ne correspond pas à l'empreinte de l'appareil".into(),
+            en: english,
             ja: "証明書が機器のフィンガープリントと一致しません".into(),
-            zh: "证书与设备指纹不一致".into());
-    }
-    if e == "réponse vide" {
-        return loc!(l, fr: e, en: "empty answer".into(), ja: "応答が空です".into(), zh: "响应为空".into());
-    }
-    if e == "le fichier est plus court que prévu" {
-        return loc!(l, fr: e, en: "the file is shorter than expected".into(), ja: "ファイルが想定より短いです".into(), zh: "文件比预期短".into());
-    }
-    if let Some(x) = rest("adresse invalide : ") {
-        return loc!(l, fr: e, en: format!("invalid address: {x}"), ja: format!("無効なアドレス：{x}"), zh: format!("地址无效：{x}"));
-    }
-    if let Some(x) = rest("adresse introuvable : ") {
-        return loc!(l, fr: e, en: format!("address not found: {x}"), ja: format!("アドレスが見つかりません：{x}"), zh: format!("找不到地址：{x}"));
-    }
-    if let Some(x) = rest("réponse invalide : ") {
-        return loc!(l, fr: e, en: format!("invalid answer: {x}"), ja: format!("応答が不正です：{x}"), zh: format!("响应无效：{x}"));
-    }
-    if let Some(x) = e.strip_suffix(" ne répond pas (LocalSend est-il ouvert ?)") {
-        return loc!(l,
-            fr: e.clone(),
-            en: format!("{x} does not answer (is LocalSend open?)"),
+            zh: "证书与设备指纹不一致".into()),
+        SendError::EmptyAnswer => loc!(l, fr: "réponse vide".into(), en: english, ja: "応答が空です".into(), zh: "响应为空".into()),
+        SendError::InvalidAnswer(x) => loc!(l, fr: format!("réponse invalide : {x}"), en: english, ja: format!("応答が不正です：{x}"), zh: format!("响应无效：{x}")),
+        SendError::FileShortened => loc!(l, fr: "le fichier est plus court que prévu".into(), en: english, ja: "ファイルが想定より短いです".into(), zh: "文件比预期短".into()),
+        SendError::InvalidAddress(x) => loc!(l, fr: format!("adresse invalide : {x}"), en: english, ja: format!("無効なアドレス：{x}"), zh: format!("地址无效：{x}")),
+        SendError::AddressNotFound(x) => loc!(l, fr: format!("adresse introuvable : {x}"), en: english, ja: format!("アドレスが見つかりません：{x}"), zh: format!("找不到地址：{x}")),
+        SendError::ThisDevice => loc!(l, fr: "c'est cet appareil".into(), en: english, ja: "この機器自身です".into(), zh: "这是本设备".into()),
+        SendError::Unreachable(x) => loc!(l,
+            fr: format!("{x} ne répond pas (LocalSend est-il ouvert ?)"),
+            en: english,
             ja: format!("{x} が応答しません（LocalSendは開いていますか？）"),
-            zh: format!("{x} 没有响应（LocalSend是否已打开？）"));
+            zh: format!("{x} 没有响应（LocalSend是否已打开？）")),
+        SendError::Refused(s) => loc!(l, fr: format!("refusé (HTTP {s})"), en: english, ja: format!("拒否されました（HTTP {s}）"), zh: format!("被拒绝（HTTP {s}）")),
+        SendError::FileRefused { name, status } => loc!(l,
+            fr: format!("{name} : refusé (HTTP {status})"),
+            en: english,
+            ja: format!("{name}：拒否されました（HTTP {status}）"),
+            zh: format!("{name}：被拒绝（HTTP {status}）")),
+        SendError::Other(x) => x,
     }
-    if let Some(x) = e.strip_prefix("refusé (HTTP ").and_then(|r| r.strip_suffix(')')) {
-        return loc!(l, fr: e.clone(), en: format!("refused (HTTP {x})"), ja: format!("拒否されました（HTTP {x}）"), zh: format!("被拒绝（HTTP {x}）"));
-    }
-    if let Some((name, x)) = e.split_once(" : refusé (HTTP ").and_then(|(n, r)| Some((n, r.strip_suffix(')')?))) {
-        return loc!(l, fr: e.clone(), en: format!("{name}: refused (HTTP {x})"), ja: format!("{name}：拒否されました（HTTP {x}）"), zh: format!("{name}：被拒绝（HTTP {x}）"));
-    }
-    e
 }
 
 /// What the screen needs from ZeroSend: the real one is a [`Service`], tests use a fake.
@@ -84,8 +70,8 @@ pub trait Backend: Send + Sync {
     fn discovering(&self) -> bool;
     fn peers(&self) -> Vec<Peer>;
     fn rescan(&self);
-    fn add_manual(&self, text: &str) -> Result<Peer, String>;
-    fn send(&self, peer: &Peer, files: Vec<Outgoing>, progress: &mut dyn FnMut(SendEvent), cancel: &Cancel) -> Result<Outcome, String>;
+    fn add_manual(&self, text: &str) -> Result<Peer, SendError>;
+    fn send(&self, peer: &Peer, files: Vec<Outgoing>, progress: &mut dyn FnMut(SendEvent), cancel: &Cancel) -> Result<Outcome, SendError>;
 }
 
 impl Backend for Service {
@@ -104,10 +90,10 @@ impl Backend for Service {
     fn rescan(&self) {
         Service::rescan(self)
     }
-    fn add_manual(&self, text: &str) -> Result<Peer, String> {
+    fn add_manual(&self, text: &str) -> Result<Peer, SendError> {
         Service::add_manual(self, text)
     }
-    fn send(&self, peer: &Peer, files: Vec<Outgoing>, progress: &mut dyn FnMut(SendEvent), cancel: &Cancel) -> Result<Outcome, String> {
+    fn send(&self, peer: &Peer, files: Vec<Outgoing>, progress: &mut dyn FnMut(SendEvent), cancel: &Cancel) -> Result<Outcome, SendError> {
         Service::send(self, peer, files, progress, cancel)
     }
 }
@@ -150,8 +136,8 @@ pub enum ShareEvent {
     Receiving { file: String, done: u64, total: u64 },
     Saved(PathBuf),
     Sending(SendEvent),
-    SendDone(Result<Outcome, String>),
-    Added(Result<Peer, String>),
+    SendDone(Result<Outcome, SendError>),
+    Added(Result<Peer, SendError>),
 }
 
 /// The user interface of the receiving side: asks the screen and waits for the answer.
@@ -161,7 +147,7 @@ struct ShareUi {
 
 impl ShareUi {
     fn send(&self, e: ShareEvent) {
-        let _ = self.tx.lock().unwrap().send(e);
+        let _ = lock(&self.tx).send(e);
     }
 }
 
@@ -245,10 +231,11 @@ impl Share {
         let ui: Arc<dyn Ui> = Arc::new(ShareUi { tx: Mutex::new(tx.clone()) });
         let changed = Mutex::new(tx.clone());
         let on_change: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-            let _ = changed.lock().unwrap().send(ShareEvent::Changed);
+            let _ = lock(&changed).send(ShareEvent::Changed);
         });
         let backend = starter(ui, on_change).map_err(|e| {
-            eprintln!("ZeroSend: cannot start on port {}: {}", e.port, e.detail);
+            // the banner says which port; the system's reason goes to the log
+            crate::log_error(&format!("ZeroSend: cannot start on port {}: {}", e.port, e.detail));
             start_failed(lang, e.port)
         })?;
         Ok(Share { backend, tx, rx, screen: Screen::Devices, selected: 0, cancel: None, incoming: None, receiving: None, banner: None, out_dir, lang })
@@ -480,7 +467,7 @@ impl Share {
         let (backend, tx) = (self.backend.clone(), self.tx.clone());
         std::thread::spawn(move || {
             let progress_tx = tx.clone();
-            let result = Outgoing::from_path(&file).map_err(|e| e.to_string()).and_then(|f| {
+            let result = Outgoing::from_path(&file).map_err(|e| SendError::Other(e.to_string())).and_then(|f| {
                 backend.send(&peer, vec![f], &mut |e| { let _ = progress_tx.send(ShareEvent::Sending(e)); }, &cancel)
             });
             let _ = tx.send(ShareEvent::SendDone(result));
@@ -569,17 +556,17 @@ mod tests {
             self.peers.clone()
         }
         fn rescan(&self) {}
-        fn add_manual(&self, text: &str) -> Result<Peer, String> {
+        fn add_manual(&self, text: &str) -> Result<Peer, SendError> {
             self.added.lock().unwrap().push(text.to_string());
-            if text == "bad" { Err("adresse invalide".into()) } else { Ok(peer("Added", "FA")) }
+            if text == "bad" { Err(SendError::InvalidAddress(text.into())) } else { Ok(peer("Added", "FA")) }
         }
-        fn send(&self, peer: &Peer, files: Vec<Outgoing>, progress: &mut dyn FnMut(SendEvent), cancel: &Cancel) -> Result<Outcome, String> {
+        fn send(&self, peer: &Peer, files: Vec<Outgoing>, progress: &mut dyn FnMut(SendEvent), cancel: &Cancel) -> Result<Outcome, SendError> {
             progress(SendEvent::Waiting);
             if self.slow {
                 for _ in 0..100 {
                     if cancel.is_cancelled() {
                         self.saw_cancel.store(true, Ordering::SeqCst);
-                        return Err("annulé".into());
+                        return Err(SendError::Cancelled);
                     }
                     std::thread::sleep(Duration::from_millis(20));
                 }
@@ -716,7 +703,7 @@ mod tests {
         }
         s.on_key(Key::Enter);
         wait_for(&mut s, |s| matches!(s.screen, Screen::Devices));
-        assert_eq!(s.banner, Some(("adresse invalide".to_string(), true)));
+        assert_eq!(s.banner, Some(("adresse invalide : bad".to_string(), true)));
         let _ = std::fs::remove_dir_all(dir);
     }
 

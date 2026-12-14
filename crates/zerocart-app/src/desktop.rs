@@ -9,7 +9,7 @@ use crate::input::{Key, Routed};
 use crate::worker::Event as WorkerEvent;
 use std::num::NonZeroU32;
 use std::rc::Rc;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -149,8 +149,15 @@ impl ApplicationHandler for Desktop {
                 self.app.on_routed(Routed::Down(key));
             }
         }
-        while let Ok(e) = self.events.try_recv() {
-            self.app.on_event(e);
+        loop {
+            match self.events.try_recv() {
+                Ok(e) => self.app.on_event(e),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.app.worker_lost();
+                    break;
+                }
+            }
         }
         self.music.follow(&self.app, false);
         if !self.fonts.serves(self.app.lang) {

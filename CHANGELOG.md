@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.4.0
+
+A robustness release, from a review of 1.3.1. The commands of the readers are reorganised; they were checked with
+simulated readers, not with a real cartridge.
+
+- A fault inside a transfer no longer freezes the screen: it is reported, the reader is closed and the app goes on.
+  The cause is kept in `~/.config/zerocart/error.log`, as is the reason when ZeroSend cannot start.
+- File names made by ZeroCart are in English: `Title (unverified).sav`, `backups/Title before write.sav`,
+  `backups/Title before flash.gb`, `backups/Title chip before flash.gba`. Files already there keep their name.
+- A dump, a save or a backup never overwrites a file, even one that ZeroSend receives at the same moment.
+- ZeroSend errors are translated in full; `zerocart-share --serve` receives into `~/zerocart`, like the app.
+- A cancelled operation is recognised whatever the language of the messages.
+- Test options (`--png`, `--press`, `--reader`...) are no longer in the packaged binary (build with `--features demo`);
+  `--help` lists the options.
+- Project: CI, tests of the reader commands, fuzz targets for the network and MD Dumper inputs.
+
 ## 1.3.1
 
 - Installed and validated on a CardputerZero (the MD Dumper excepted, not yet tried on hardware).

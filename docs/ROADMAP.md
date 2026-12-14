@@ -1,11 +1,14 @@
-# Pistes demandées par l'utilisateur (notées le 2026-11-25, pas commencées)
+# Pistes demandées par l'utilisateur (notées le 2026-11-25)
+
+> Notes de travail d'origine, mises à jour le 2026-12-15 : l'interface (§1) et le Mega Drive (§2) sont faits depuis.
+> L'état actuel est dans le README et le CHANGELOG.
 
 ## 1. Refonte de l'interface de l'application
 
 Parcours souhaité, dans cet ordre :
 
 1. **Logo au démarrage** (écran d'accueil).
-2. **Choix du lecteur** : GBFlash ou Chisflash (aujourd'hui l'application prend le premier lecteur trouvé).
+2. **Choix du lecteur** : GBFlash ou Chisflash (fait : l'écran des lecteurs).
 3. **Choix du type de cartouche** : Game Boy (GB/GBC) ou Game Boy Advance. Utile pour anticiper la **tension**
    (5 V pour GB, 3,3 V pour GBA) avant toute lecture, au lieu de commencer en GBA par prudence et de basculer avec `G`.
    Les deux lecteurs (GBFlash et Chisflash) n'ont qu'UN slot commun, une cartouche à la fois : le choix du type dit au
@@ -30,7 +33,7 @@ Conséquences de structure :
 - Pour chaque nouveau système : protocole du lecteur d'abord, lecture comparée à un CRC connu, écriture seulement sur
   une cartouche sacrifiable avec sauvegarde et relecture, comme pour le Chisflash.
 
-## 2. Mega Drive (carte Krikzz) : dans ZeroCart, placeholders en place
+## 2. Mega Drive (carte Krikzz) : dans ZeroCart (fait)
 
 Support à prévoir pour la carte de flashage des cartouches Mega Drive de Krikzz. Code de référence à porter en Rust :
 https://github.com/jfryman/flashkit-md-dotnet (C#/.NET, licence MIT).
@@ -59,12 +62,9 @@ région, 32X, checksum). Rien n'efface ni ne programme. La licence du dépôt de
 d'origine de Krikzz : voir THIRD_PARTY.md. Reste à écrire : effacement, programmation, écriture de sauvegarde (seulement
 avec une cartouche flash sacrifiable), et le branchement dans le worker, derrière la refonte de l'interface.
 
-Placeholders posés (aucun changement de comportement, rien dans l'interface ; `CartReader::can_power_cycle` en fait partie) :
-- `zerocart-core/src/reader.rs` : `ReaderKind { GbxCart, Chisflash, KrikzzMd }` et `CartKind { Gb, Gba, MegaDrive }`
-  (`label()`, `cart_kinds()`, `is_placeholder()`, `CartKind::from_mode` / `mode`).
-- `zerocart-core/src/krikzz.rs` : `KrikzzMd`, qui implémente `CartReader` : toute opération renvoie
-  `Error::Planned("Mega Drive")`, soit « Mega Drive : bientôt ». Elle n'ouvre aucun port.
-- Le worker ne connaît pas `KrikzzMd` : `Dev::open()` ne le cherche pas.
+Depuis : effacement, programmation, écriture de sauvegarde et branchement dans le worker sont faits (les commandes
+Mega Drive sont dans `zerocart-app/src/worker/md.rs`, derrière le trait `MdDevice`), et le X-death MD Dumper a été
+ajouté. Les placeholders d'origine (`KrikzzMd`, `Error::Planned`) ont été retirés.
 
 ### Avis sur la forme du trait pour le Mega Drive (session du branchement Chisflash, 2026-11-25)
 
@@ -117,7 +117,8 @@ Advance, Mega Drive) -> choix du lecteur compatible avec détection de présence
 plus de touches R/G. `Échap` remonte d'un niveau (onglets -> lecteurs -> systèmes -> quitter). Le Mega Drive aboutit à
 un écran « bientôt » après la poignée de main du Krikzz.
 Options de test : `zerocart-app --reader gbx|chis|krikzz --system gb|gbc|gba|md` saute les écrans de démarrage ;
-`--png X --screen splash|system|readers|readers-none|placeholder` rend un écran sans l'appareil.
+`--png X --screen splash|system|readers|readers-none|placeholder` rend un écran sans l'appareil (ces options demandent une
+version construite avec `--features demo`).
 Reste : brancher la lecture / le flash du Mega Drive dans l'application (API krikzz.rs), les rendus à affiner avec
 l'utilisateur (icônes, textes, anglais), essais avec le GBFlash.
 

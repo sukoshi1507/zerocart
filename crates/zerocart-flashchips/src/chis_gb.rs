@@ -5,6 +5,7 @@
 //! Game Boy), the programming is the reader's own command (0xFC, about 20 KiB/s, which sends the AMD single-byte
 //! sequence AA@AAA 55@555 A0@AAA), and everything is read back. The chip must have been identified before with
 //! `detect(r, &profiles, "DMG")`; the caller makes the backup (`program::read_until_stable(|| read_cart(..))`).
+use crate::error::FlashError;
 use crate::detect::FlashBus;
 use crate::profile::Profile;
 use crate::program::{erase_sector, needs_separator, plan_rewrite, FlashReport, Plan};
@@ -15,7 +16,7 @@ use zerocart_core::Transport;
 
 /// Puts ROM bank `bank` at 0x4000 (MBC5), with the separator write for banks whose number looks like a flash
 /// command.
-pub fn select_bank<T: Transport>(r: &mut Chis<T>, bank: usize) -> Result<(), String> {
+pub fn select_bank<T: Transport>(r: &mut Chis<T>, bank: usize) -> Result<(), FlashError> {
     for (a, v) in DmgMapper::Mbc5.select_rom_bank(bank).0 {
         r.gbc_write(a, &[v]).map_err(|e| format!("selecting bank {bank}: {e}"))?;
     }
@@ -27,7 +28,7 @@ pub fn select_bank<T: Transport>(r: &mut Chis<T>, bank: usize) -> Result<(), Str
 
 /// Reads `size` bytes of ROM, bank by bank (bank 0 at 0x0000, the others at 0x4000). `progress(done)` returns false
 /// to cancel.
-pub fn read_cart<T: Transport>(r: &mut Chis<T>, size: usize, progress: &mut dyn FnMut(usize) -> bool) -> Result<Vec<u8>, String> {
+pub fn read_cart<T: Transport>(r: &mut Chis<T>, size: usize, progress: &mut dyn FnMut(usize) -> bool) -> Result<Vec<u8>, FlashError> {
     let mut out = Vec::with_capacity(size);
     for bank in 0..size.div_ceil(ROM_BANK_SIZE) {
         let (writes, start) = DmgMapper::Mbc5.select_rom_bank(bank);
@@ -36,14 +37,14 @@ pub fn read_cart<T: Transport>(r: &mut Chis<T>, size: usize, progress: &mut dyn 
         }
         out.extend(r.gbc_read(start, ROM_BANK_SIZE.min(size - out.len())).map_err(|e| format!("bank {bank}: {e}"))?);
         if !progress(out.len()) {
-            return Err("cancelled".into());
+            return Err(FlashError::Cancelled);
         }
     }
     Ok(out)
 }
 
 /// The sector of `plan` as the programming sees it (every bank through the 0x4000 window).
-pub fn read_sector<T: Transport>(r: &mut Chis<T>, plan: &Plan) -> Result<Vec<u8>, String> {
+pub fn read_sector<T: Transport>(r: &mut Chis<T>, plan: &Plan) -> Result<Vec<u8>, FlashError> {
     let mut out = Vec::new();
     for seg in &plan.segments {
         select_bank(r, seg.bank)?;
@@ -55,7 +56,7 @@ pub fn read_sector<T: Transport>(r: &mut Chis<T>, plan: &Plan) -> Result<Vec<u8>
 /// Programs with the reader's command, 4 KiB at a time, skipping blocks that are entirely 0xFF. The firmware has no
 /// time limit of its own: on an error the reader is resynchronised and the chip sent back to read mode before the
 /// error is returned.
-pub fn program_fast<T: Transport>(r: &mut Chis<T>, p: &Profile, base: u32, data: &[u8]) -> Result<(), String> {
+pub fn program_fast<T: Transport>(r: &mut Chis<T>, p: &Profile, base: u32, data: &[u8]) -> Result<(), FlashError> {
     for (i, chunk) in data.chunks(0x1000).enumerate() {
         if chunk.iter().all(|&b| b == 0xFF) {
             continue;
@@ -64,7 +65,7 @@ pub fn program_fast<T: Transport>(r: &mut Chis<T>, p: &Profile, base: u32, data:
         if let Err(e) = r.gbc_program(at, 0, chunk) {
             let _ = r.resync();
             let _ = r.write_cmds(&p.reset);
-            return Err(format!("gbc_program at 0x{at:X}: {e}"));
+            return Err(format!("gbc_program at 0x{at:X}: {e}").into());
         }
     }
     Ok(())
@@ -77,7 +78,7 @@ pub fn rewrite_sector<T: Transport>(
     offset: u64,
     data: &[u8],
     progress: &mut dyn FnMut(&str),
-) -> Result<(), String> {
+) -> Result<(), FlashError> {
     let plan = plan_rewrite(p, offset, data.len())?;
     for attempt in 1..=2 {
         progress(&format!("erasing 0x{offset:X} (attempt {attempt})"));
@@ -85,7 +86,7 @@ pub fn rewrite_sector<T: Transport>(
         erase_sector(r, p, plan.sector_address, Duration::from_millis(50), 100)?;
         if read_sector(r, &plan)?.iter().any(|&b| b != 0xFF) {
             if attempt == 2 {
-                return Err(format!("sector 0x{offset:X} is not blank after the erase"));
+                return Err(format!("sector 0x{offset:X} is not blank after the erase").into());
             }
             continue;
         }
@@ -99,7 +100,7 @@ pub fn rewrite_sector<T: Transport>(
         }
         progress(&format!("sector 0x{offset:X} differs after programming"));
     }
-    Err(format!("sector 0x{offset:X} still differs after 2 attempts"))
+    Err(format!("sector 0x{offset:X} still differs after 2 attempts").into())
 }
 
 /// The sectors that start inside the ROM (the last one may reach past its end).
@@ -125,16 +126,16 @@ pub fn flash_rom<T: Transport>(
     rom: &[u8],
     progress: &mut dyn FnMut(usize, usize, &str),
     cancel: &dyn Fn() -> bool,
-) -> Result<FlashReport, String> {
+) -> Result<FlashReport, FlashError> {
     let chip: u64 = sectors.last().map_or(0, |s| s.0 + s.1 as u64);
     if rom.is_empty() || rom.len() as u64 > chip {
-        return Err(format!("the ROM ({} bytes) does not fit the chip ({chip} bytes)", rom.len()));
+        return Err(FlashError::TooLarge { image: rom.len() as u64, chip });
     }
     let used = used_sectors(sectors, rom.len());
     let mut report = FlashReport::default();
     for (i, &(off, size)) in used.iter().enumerate() {
         if cancel() {
-            return Err("cancelled".into());
+            return Err(FlashError::Cancelled);
         }
         let target = sector_target(rom, off, size);
         let plan = plan_rewrite(p, off, size as usize)?;

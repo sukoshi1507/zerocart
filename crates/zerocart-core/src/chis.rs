@@ -461,8 +461,13 @@ mod tests {
         }
     }
 
-    impl Transport for Sim {
-        fn write_all(&mut self, data: &[u8]) -> Result<()> {
+    impl Sim {
+        fn on_reset(&mut self) {
+            self.pending.clear();
+            self.resets += 1;
+        }
+        /// What the host sends.
+        fn feed(&mut self, data: &[u8]) {
             self.pending.extend_from_slice(data);
             // like the firmware: execute when the buffer holds exactly `size` bytes
             while self.pending.len() > 2 && u16::from_le_bytes([self.pending[0], self.pending[1]]) as usize == self.pending.len() {
@@ -470,24 +475,9 @@ mod tests {
                 assert!(f.len() <= 5500, "frame larger than the firmware command buffer");
                 self.handle(f);
             }
-            Ok(())
-        }
-        fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
-            let n = buf.len().min(self.out.len());
-            for b in buf.iter_mut().take(n) {
-                *b = self.out.pop_front().unwrap();
-            }
-            Ok(n)
-        }
-        fn set_timeout(&mut self, _: Duration) -> Result<()> { Ok(()) }
-        fn set_baud(&mut self, _: u32) -> Result<()> { Ok(()) }
-        fn clear_input(&mut self) -> Result<()> { self.out.clear(); Ok(()) }
-        fn reset_device(&mut self) -> Result<()> {
-            self.pending.clear();
-            self.resets += 1;
-            Ok(())
         }
     }
+    crate::sim_transport!(Sim, reset: on_reset);
 
     /// A transport that answers what it is told to and counts the resynchronisations.
     struct Probe {

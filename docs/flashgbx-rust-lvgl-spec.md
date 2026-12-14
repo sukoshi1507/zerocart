@@ -1,5 +1,8 @@
 # Cahier des Charges & Architecture : FlashGBX-Rust-LVGL pour M5Stack Cardputer Zero
 
+> **Cahier des charges d'origine**, gardé pour mémoire (rangé dans `docs/` le 2026-12-15). L'application a depuis son
+> propre moteur d'affichage et n'utilise pas LVGL ; l'état actuel est dans le README.
+
 ## 1. Contexte et Objectif du Projet
 L'objectif est de concevoir et développer une implémentation native en **Rust** avec une interface graphique **LVGL** inspirée de **FlashGBX** (`Lesserkuma/FlashGBX`), optimisée pour fonctionner sur le **M5Stack Cardputer Zero**.
 
